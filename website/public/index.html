@@ -100,7 +100,8 @@ helmet{display:none}
   .vid-title{ font-weight:700; font-size:16.5px; letter-spacing:-0.01em; color:#f1ece5; }
   .vid-sub{ margin-top:3px; font-size:13px; color:#8a847a; }
   .vid-meta{ padding:13px 6px 0; }
-  .hero-scramble-wrap{ width:100%; max-width:860px; min-height:clamp(172px,18.5vw,218px); margin:18px auto 40px; padding:14px 16px; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; }
+  .hero-scramble-wrap{ width:100%; max-width:860px; min-height:clamp(172px,calc(13.4vw + 64px),218px); margin:18px auto 40px; padding:14px 16px; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; }
+  @media (max-width:430px){ .hero-scramble-wrap{ min-width:min(320px,100vw); min-height:190px; margin-inline:0; } }
   .scrambled-text{ position:relative; margin:0; width:100%; max-width:820px; color:#f2ece1; cursor:default; }
   .scrambled-text p{ margin:0; }
   .scrambled-text-sr{ position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0, 0, 0, 0); white-space:nowrap; border:0; }
@@ -430,6 +431,7 @@ class Component extends DCLogic {
   swapStackRef = React.createRef();
   _A = null;
   _gsap = null;
+  _heroStep = 0;
   _swapCards = [];
 
   componentDidMount() {
@@ -534,6 +536,7 @@ class Component extends DCLogic {
     if (this._onScroll) window.removeEventListener('scroll', this._onScroll);
     if (this._raf) cancelAnimationFrame(this._raf);
     if (this._switchTimer) clearInterval(this._switchTimer);
+    this._renderVerse = null;
     if (this._sweep) window.removeEventListener('resize', this._sweep);
     if (this._ro) this._ro.disconnect();
     if (this._io) this._io.disconnect();
@@ -1041,13 +1044,11 @@ class Component extends DCLogic {
     };
 
     // 语言顺序：英 - 中(繁) - 日 - 拉丁 - 希伯来（统一三行）
-    // 停留时长：英、中 5.5s (5500ms)，日、拉丁、希伯来 2.5s (2500ms)
     // EVA 极太明朝长体风格：Noto Serif TC 900 / Noto Serif JP 900 + IM Fell English + Frank Ruhl Libre
     const evaShadow = '0 0 11px rgba(242, 236, 225, 0.30), 0 0 2px rgba(242, 236, 225, 0.38)';
     const VERSES = [
       {
         code: 'EN',
-        holdMs: 5500,
         cite: '— LUKE 14:23',
         text: 'Go out into the highways and hedges,\nand compel them to come in,\nthat my house may be filled.',
         style: {
@@ -1063,7 +1064,6 @@ class Component extends DCLogic {
       },
       {
         code: 'ZH',
-        holdMs: 5500,
         cite: '— 路加福音 14:23',
         text: '你出去到路上和籬笆那裡，\n勉強人進來，\n好坐滿我的屋子。',
         style: {
@@ -1078,7 +1078,6 @@ class Component extends DCLogic {
       },
       {
         code: 'JA',
-        holdMs: 2500,
         cite: '— ルカ傳福音書 14:23',
         text: '道や垣のあたりに出でゆき、\n強ひて人々を伴ひ來り、\n我が家を充せ。',
         style: {
@@ -1093,7 +1092,6 @@ class Component extends DCLogic {
       },
       {
         code: 'LA',
-        holdMs: 2500,
         cite: '— LUCAS 14:23',
         text: 'Exi in vias et sepes,\net compelle intrare,\nut impleatur domus mea.',
         style: {
@@ -1109,7 +1107,6 @@ class Component extends DCLogic {
       },
       {
         code: 'HE',
-        holdMs: 2500,
         cite: '— לוקס י״ד 23',
         text: 'צֵא אֶל־הַדְּרָכִים וְאֶל־הַגְּדֵרוֹת\nוּפְצַר בָּהֶם לָבוֹא\nלְמַעַן יִמָּלֵא בֵיתִי׃',
         style: {
@@ -1123,28 +1120,10 @@ class Component extends DCLogic {
       },
     ];
 
-    const ScrambledVerseCarousel = () => {
-      const [idx, setIdx] = useState(0);
-
-      useEffect(() => {
-        let timer = 0;
-        const hold = (VERSES[idx] && VERSES[idx].holdMs) || 5500;
-        const schedule = (ms) => {
-          timer = window.setTimeout(() => {
-            if (document.hidden) {
-              schedule(1000);
-              return;
-            }
-            setIdx((i) => (i + 1) % VERSES.length);
-          }, ms);
-        };
-        schedule(hold);
-        return () => window.clearTimeout(timer);
-      }, [idx]);
-
-      const current = VERSES[idx] || VERSES[0];
-
-      return h(
+    this._scrambleRoot = window.ReactDOM.createRoot(mountNode);
+    this._renderVerse = () => {
+      const current = VERSES[this._heroStep % VERSES.length];
+      this._scrambleRoot.render(h(
         R.Fragment,
         null,
         h(
@@ -1164,11 +1143,9 @@ class Component extends DCLogic {
           current.text
         ),
         h('div', { className: 'hero-scramble-cite' }, current.cite)
-      );
+      ));
     };
-
-    this._scrambleRoot = window.ReactDOM.createRoot(mountNode);
-    this._scrambleRoot.render(h(ScrambledVerseCarousel));
+    this._renderVerse();
     this._initFlipCards();
   }
 
@@ -2251,12 +2228,11 @@ class Component extends DCLogic {
     });
   }
 
-  // ---- Flame wordmark (canvas particles, morph choreographed by anime.js) ----
+  // ---- Flame wordmark ----
   _startFlame() {
     const canvas = this.canvasRef.current;
     if (!canvas) return;
-    const self = this;
-    const reduced = this.props.reducedMotion ?? false;
+    const reduced = this.props.reducedMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const ctx = canvas.getContext('2d');
     const off = document.createElement('canvas');
     const octx = off.getContext('2d', { willReadFrequently: true });
@@ -2277,9 +2253,8 @@ class Component extends DCLogic {
       { lines: ['whisper to the fire,', 'never alone'], frac: 0.5, weight: 600, italic: true, step: 2, size: 5 },
     ];
     let W = 0, H = 0, dpr = 1;
-    let particles = [];
-    let curText = 0;
-    this._vis = true;
+    const particles = [];
+    this._vis = false;
 
     const sample = (spec) => {
       octx.clearRect(0, 0, W, H);
@@ -2312,33 +2287,27 @@ class Component extends DCLogic {
     };
 
     const buildTargets = (doAnimate) => {
-      const spec = texts[curText];
+      const spec = texts[this._heroStep % texts.length];
       const pts = sample(spec);
       const N = pts.length;
       while (particles.length < N) {
         const sx = Math.random() * W, sy = H + Math.random() * 50;
         particles.push({ x: sx, y: sy, tx: sx, ty: sy, a: 0, ta: 0, seed: Math.random() * 6.28, sz: spec.size });
       }
-      const L = particles.length;
-      for (let i = 0; i < L; i++) {
+      // Keep the centered stagger, but interpolate in the existing canvas pass.
+      const start = performance.now();
+      const center = (particles.length - 1) / 2;
+      for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
         if (i < N) { p.tx = pts[i].x; p.ty = pts[i].y; p.ta = 1; p.sz = spec.size; }
         else { p.ta = 0; }
-      }
-      const A = self._A;
-      const animate = A && A.animate;
-      const stagger = A && A.stagger;
-      const utils = A && A.utils;
-      if (doAnimate && animate) {
-        if (utils && utils.remove) utils.remove(particles);
-        animate(particles, {
-          x: (p) => p.tx, y: (p) => p.ty, a: (p) => p.ta,
-          duration: 1250,
-          delay: stagger ? stagger(1.4, { from: 'center' }) : 0,
-          ease: 'outExpo',
-        });
-      } else if (!doAnimate) {
-        for (const p of particles) { p.x = p.tx; p.y = p.ty; p.a = p.ta; }
+        if (doAnimate) {
+          p.start = start + Math.abs(i - center) * 1.4;
+          p.x0 = p.x; p.y0 = p.y; p.a0 = p.a;
+        } else {
+          p.start = 0;
+          p.x = p.tx; p.y = p.ty; p.a = p.ta;
+        }
       }
     };
 
@@ -2365,17 +2334,20 @@ class Component extends DCLogic {
       ctx.globalCompositeOperation = 'source-over';
     };
 
-    let last = performance.now();
     const frame = (now) => {
-      if (!this._vis) { this._raf = requestAnimationFrame(frame); return; }
-      const dt = Math.min(2, (now - last) / 16.67); last = now;
       const t = now * 0.001;
       ctx.clearRect(0, 0, W, H);
       ctx.globalCompositeOperation = 'lighter';
-      const noAnim = !(self._A && self._A.animate);
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
-        if (noAnim) { p.x += (p.tx - p.x) * 0.12 * dt; p.y += (p.ty - p.y) * 0.12 * dt; p.a += (p.ta - p.a) * 0.12 * dt; }
+        if (p.start && now >= p.start) {
+          const progress = (now - p.start) / 1250;
+          const ease = progress >= 1 ? 1 : 1 - 2 ** (-10 * progress);
+          p.x = p.x0 + (p.tx - p.x0) * ease;
+          p.y = p.y0 + (p.ty - p.y0) * ease;
+          p.a = p.a0 + (p.ta - p.a0) * ease;
+          if (progress >= 1) p.start = 0;
+        }
         const fl = 0.45 + 0.45 * Math.abs(Math.sin(t * 2.3 + p.seed * 1.7));
         const sway = Math.sin(p.y * 0.05 + t * 1.9 + p.seed) * 2.1;
         const rise = -Math.abs(Math.sin(t * 3.0 + p.seed)) * 1.4;
@@ -2395,15 +2367,21 @@ class Component extends DCLogic {
       resize();
       this._ro = new ResizeObserver(() => { resize(); drawStatic(); });
       this._ro.observe(canvas);
-      this._io = new IntersectionObserver((es) => { this._vis = es[0].isIntersecting; }, { threshold: 0 });
-      this._io.observe(canvas);
       drawStatic();
       if (reduced) return;
-      this._raf = requestAnimationFrame(frame);
+      this._io = new IntersectionObserver(([entry]) => {
+        if (this._vis === entry.isIntersecting) return;
+        this._vis = entry.isIntersecting;
+        if (this._vis) this._raf = requestAnimationFrame(frame);
+        else cancelAnimationFrame(this._raf);
+      });
+      this._io.observe(canvas);
       this._switchTimer = setInterval(() => {
         if (document.hidden || !this._vis) return;
-        curText = (curText + 1) % texts.length;
+        this._heroStep++;
         buildTargets(true);
+        // Commit the verse before the next canvas frame can paint.
+        if (this._renderVerse) window.ReactDOM.flushSync(this._renderVerse);
       }, 5200);
     };
 
