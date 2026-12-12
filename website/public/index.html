@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kota - Cozy Home for Agents</title>
+<title>Kota — Stop yelling at agents. Lead a team that learns.</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/assets/kota/app-icons/32x32.png">
 <link rel="icon" type="image/png" sizes="128x128" href="/assets/kota/app-icons/128x128.png">
 <link rel="apple-touch-icon" href="/assets/kota/app-icons/icon.png">
@@ -14,11 +14,6 @@
 @font-face{font-family:'Hanken Grotesk';font-style:italic;font-weight:500 600;font-display:swap;src:url('/assets/fonts/hanken-grotesk-v12-latin-italic.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:400 600;font-display:swap;src:url('/assets/fonts/jetbrains-mono-v24-latin-ext-normal.woff2') format('woff2');unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
 @font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:400 600;font-display:swap;src:url('/assets/fonts/jetbrains-mono-v24-latin-normal.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
-@font-face{font-family:'IM Fell English';font-style:normal;font-weight:400;font-display:swap;src:url('/assets/fonts/im-fell-english-v14-latin-normal.woff2') format('woff2')}
-@font-face{font-family:'IM Fell English';font-style:italic;font-weight:400;font-display:swap;src:url('/assets/fonts/im-fell-english-v14-latin-italic.woff2') format('woff2')}
-@font-face{font-family:'Noto Serif TC';font-style:normal;font-weight:900;font-display:swap;src:url('/assets/fonts/noto-serif-tc-v35-zh-900.woff2') format('woff2')}
-@font-face{font-family:'Noto Serif JP';font-style:normal;font-weight:900;font-display:swap;src:url('/assets/fonts/noto-serif-jp-v30-ja-900.woff2') format('woff2')}
-@font-face{font-family:'Frank Ruhl Libre';font-style:normal;font-weight:700;font-display:swap;src:url('/assets/fonts/frank-ruhl-libre-v16-he-700.woff2') format('woff2')}
 html,body{margin:0;background:#0c0b0a;color:#f1ece5;font-family:'Hanken Grotesk',system-ui,sans-serif}
 x-dc{display:block}
 helmet{display:none}
@@ -32,12 +27,12 @@ helmet{display:none}
 <body>
 <x-dc>
 <helmet>
-<meta name="description" content="Desktop app that runs agent CLIs in project-scoped rooms and presents their history in one shared view.">
+<meta name="description" content="Stop yelling at agents. Lead a team that learns. Run the CLI agents you already use in one macOS project room.">
 <link rel="canonical" href="https://www.kota.place/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Kota">
-<meta property="og:title" content="Kota - Cozy Home for Agents">
-<meta property="og:description" content="Desktop app that runs agent CLIs in project-scoped rooms and presents their history in one shared view.">
+<meta property="og:title" content="Kota — Stop yelling at agents. Lead a team that learns.">
+<meta property="og:description" content="Stop yelling at agents. Lead a team that learns. Run the CLI agents you already use in one macOS project room.">
 <meta property="og:url" content="https://www.kota.place/">
 <meta property="og:image" content="https://www.kota.place/assets/og/kota-social.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -48,7 +43,7 @@ helmet{display:none}
   "name": "Kota",
   "operatingSystem": "macOS",
   "applicationCategory": "DeveloperApplication",
-  "description": "Desktop app that runs agent CLIs in project-scoped rooms and presents their history in one shared view.",
+  "description": "Stop yelling at agents. Lead a team that learns. Run the CLI agents you already use in one macOS project room.",
   "url": "https://www.kota.place/",
   "downloadUrl": "https://github.com/stabruriss/kota-app/releases/latest"
 }
@@ -100,11 +95,13 @@ helmet{display:none}
   .vid-title{ font-weight:700; font-size:16.5px; letter-spacing:-0.01em; color:#f1ece5; }
   .vid-sub{ margin-top:3px; font-size:13px; color:#8a847a; }
   .vid-meta{ padding:13px 6px 0; }
-  .hero-scramble-wrap{ width:100%; max-width:860px; min-height:clamp(172px,18.5vw,218px); margin:18px auto 40px; padding:14px 16px; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; }
-  .scrambled-text{ position:relative; margin:0; width:100%; max-width:820px; color:#f2ece1; cursor:default; }
-  .scrambled-text p{ margin:0; }
+  .hero-scramble-wrap{ width:100%; max-width:820px; margin:14px auto 34px; padding:0 12px; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:14px; }
+  .hero-headline{ margin:0; font-family:'Hanken Grotesk',system-ui,sans-serif; font-weight:800; font-size:clamp(22px,4.2vw,48px); line-height:1.12; letter-spacing:-0.03em; color:#f4ede3; text-shadow:0 2px 24px rgba(0,0,0,0.45); cursor:default; }
+  .hero-headline[data-scrambled] .hero-headline-fallback{ position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0, 0, 0, 0); white-space:nowrap; border:0; }
+  .hero-sub{ margin:0; max-width:56ch; font-family:'JetBrains Mono',monospace; font-size:clamp(13px,1.45vw,15.5px); font-weight:400; line-height:1.55; letter-spacing:-0.01em; color:#a69e92; }
+  .scrambled-text{ position:relative; display:inline-block; margin:0; color:inherit; cursor:default; }
+  .scrambled-text-visual{ display:inline; white-space:pre-line; }
   .scrambled-text-sr{ position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0, 0, 0, 0); white-space:nowrap; border:0; }
-  .hero-scramble-cite{ margin-top:18px; font-family:'JetBrains Mono',monospace; font-size:11.5px; font-weight:500; letter-spacing:0.16em; text-transform:uppercase; color:#867f75; user-select:none; }
   .circular-carousel-wrap{ position:relative; width:100%; height:clamp(430px, 46vw, 500px); margin:6px 0 8px; }
   .circular-carousel{ --cc-fade:#0c0b0a; --cc-radius:16px; --cc-inner:0.4; position:relative; width:100%; height:100%; overflow:hidden; outline:none; touch-action:pan-y; user-select:none; -webkit-user-select:none; -webkit-tap-highlight-color:transparent; }
   .circular-carousel[data-axis='x']{ touch-action:pan-x; }
@@ -162,14 +159,19 @@ helmet{display:none}
 
   <main id="top" style="max-width:1180px; margin:0 auto; padding:0 24px;">
 
-    <section id="download" style="padding:48px 0 40px;">
+    <section id="download" style="padding:44px 0 40px;">
       <div style="display:flex; flex-direction:column; align-items:center; text-align:center;">
-        <div style="position:relative; width:100%; height:clamp(150px,19vw,212px); margin:0 0 -14px;">
+        <div style="position:relative; width:100%; height:clamp(138px,17vw,192px); margin:0 0 -6px;">
           <canvas ref="{{ canvasRef }}" aria-hidden="true" style="display:block; width:100%; height:100%;"></canvas>
         </div>
-        <h1 style="{{ srOnly }}">kota — Go out into the highways and hedges, and compel them to come in, that my house may be filled.</h1>
 
-        <div ref="{{ scrambleRef }}" class="hero-scramble-wrap" data-scramble-mount></div>
+        <div class="hero-scramble-wrap">
+          <h1 class="hero-headline">
+            <span class="hero-headline-fallback">Stop yelling at agents. <br>Lead a team that learns.</span>
+            <span ref="{{ scrambleRef }}" data-scramble-mount aria-hidden="true"></span>
+          </h1>
+          <p class="hero-sub">Run the CLI agents you already use in one project room.</p>
+        </div>
 
         <div class="hero-cta-row">
           <a href="https://github.com/stabruriss/kota-app/releases/latest" data-download-cta style="{{ heroBtnStyle }}" style-hover="{{ heroBtnHover }}">
@@ -520,6 +522,7 @@ class Component extends DCLogic {
     }
 
     this._startFlame();
+    this._initFlipCards();
     this._sweep = () => this._sweepCartridges();
     [0, 80, 250, 700, 1500, 3000].forEach((d) => setTimeout(this._sweep, d));
     window.addEventListener('resize', this._sweep);
@@ -556,13 +559,11 @@ class Component extends DCLogic {
     if (el._scrambleMounted) return;
     el._scrambleMounted = true;
 
-    const mountNode = document.createElement('div');
-    mountNode.style.width = '100%';
-    mountNode.style.display = 'flex';
-    mountNode.style.flexDirection = 'column';
-    mountNode.style.alignItems = 'center';
+    const mountNode = document.createElement('span');
+    mountNode.style.display = 'inline-block';
     el.innerHTML = '';
     el.appendChild(mountNode);
+    if (el.parentElement) el.parentElement.setAttribute('data-scrambled', '1');
 
     const ScrambleTextPlugin = {
       name: 'scrambleText',
@@ -617,11 +618,7 @@ class Component extends DCLogic {
         const chars = [];
         const makeCharSpan = (g) => {
           const sp = document.createElement('span');
-          const cjk = isCjkOrPunct(g);
-          sp.dataset.cjk = cjk ? '1' : '0';
-          sp.style.cssText = cjk
-            ? 'display:inline-block;position:relative;margin:0 -0.058em;'
-            : (isRtl ? 'display:inline-block;position:relative;' : 'display:inline-block;position:relative;margin:0 -0.015em;');
+          sp.style.cssText = 'display:inline-block;position:relative;';
           sp.textContent = g;
           chars.push(sp);
           return sp;
@@ -739,12 +736,10 @@ class Component extends DCLogic {
         const glyphs = chars.map((char, i) => {
           const sizer = document.createElement('span');
           const glyph = document.createElement('span');
-          const cjk = char.dataset.cjk === '1';
-          const scale = cjk ? 'scaleX(0.83) scaleY(1.09)' : (textEl.dir === 'rtl' ? 'scaleX(0.92) scaleY(1.06)' : 'scaleX(0.87) scaleY(1.11)');
           sizer.textContent = originals[i];
           sizer.style.visibility = 'hidden';
           glyph.textContent = originals[i];
-          glyph.style.cssText = `position:absolute;top:0;left:50%;transform:translateX(-50%) ${scale};white-space:pre`;
+          glyph.style.cssText = 'position:absolute;top:0;left:50%;transform:translateX(-50%);white-space:pre';
           char.replaceChildren(sizer, glyph);
           return glyph;
         });
@@ -1029,146 +1024,36 @@ class Component extends DCLogic {
       }, [effect]);
 
       return h(
-        'div',
+        'span',
         {
           ref: rootRef,
           className: `scrambled-text ${className}`.trim(),
           style: { ...style, ...(color ? { color } : null), ...(fontFamily ? { fontFamily } : null) },
         },
-        h('span', { className: 'scrambled-text-sr' }, children),
-        h('p', { key: textKey, ref: textRef, 'aria-hidden': 'true' }, children)
+        h('span', { key: textKey, ref: textRef, className: 'scrambled-text-visual' }, children)
       );
     };
 
-    // 语言顺序：英 - 中(繁) - 日 - 拉丁 - 希伯来（统一三行）
-    // 停留时长：英、中 5.5s (5500ms)，日、拉丁、希伯来 2.5s (2500ms)
-    // EVA 极太明朝长体风格：Noto Serif TC 900 / Noto Serif JP 900 + IM Fell English + Frank Ruhl Libre
-    const evaShadow = '0 0 11px rgba(242, 236, 225, 0.30), 0 0 2px rgba(242, 236, 225, 0.38)';
-    const VERSES = [
-      {
-        code: 'EN',
-        holdMs: 5500,
-        cite: '— LUKE 14:23',
-        text: 'Go out into the highways and hedges,\nand compel them to come in,\nthat my house may be filled.',
-        style: {
-          fontFamily: "'IM Fell English', Georgia, serif",
-          fontStyle: 'normal',
-          fontWeight: 400,
-          fontSize: 'clamp(23px, 2.85vw, 31px)',
-          lineHeight: 1.38,
-          letterSpacing: '0.005em',
-          WebkitTextStroke: '0.3px rgba(242, 236, 225, 0.7)',
-          textShadow: evaShadow,
+    const HeroHeadline = () =>
+      h(
+        ScrambledText,
+        {
+          effect: 'scramble',
+          radius: 100,
+          strength: 1,
+          trail: 0.6,
+          duration: 0.85,
+          speed: 0.55,
+          scrambleChars: '.:',
+          scrambleColor: '#d98a4f',
+          clickBurst: true,
+          intro: true,
         },
-      },
-      {
-        code: 'ZH',
-        holdMs: 5500,
-        cite: '— 路加福音 14:23',
-        text: '你出去到路上和籬笆那裡，\n勉強人進來，\n好坐滿我的屋子。',
-        style: {
-          fontFamily: "'Noto Serif TC', 'Noto Serif JP', serif",
-          fontStyle: 'normal',
-          fontWeight: 900,
-          fontSize: 'clamp(24px, 3.05vw, 33px)',
-          lineHeight: 1.46,
-          WebkitTextStroke: '0.5px rgba(242, 236, 225, 0.88)',
-          textShadow: evaShadow,
-        },
-      },
-      {
-        code: 'JA',
-        holdMs: 2500,
-        cite: '— ルカ傳福音書 14:23',
-        text: '道や垣のあたりに出でゆき、\n強ひて人々を伴ひ來り、\n我が家を充せ。',
-        style: {
-          fontFamily: "'Noto Serif JP', 'Noto Serif TC', serif",
-          fontStyle: 'normal',
-          fontWeight: 900,
-          fontSize: 'clamp(24px, 3.05vw, 33px)',
-          lineHeight: 1.46,
-          WebkitTextStroke: '0.5px rgba(242, 236, 225, 0.88)',
-          textShadow: evaShadow,
-        },
-      },
-      {
-        code: 'LA',
-        holdMs: 2500,
-        cite: '— LUCAS 14:23',
-        text: 'Exi in vias et sepes,\net compelle intrare,\nut impleatur domus mea.',
-        style: {
-          fontFamily: "'IM Fell English', Georgia, serif",
-          fontStyle: 'italic',
-          fontWeight: 400,
-          fontSize: 'clamp(23px, 2.85vw, 31px)',
-          lineHeight: 1.38,
-          letterSpacing: '0.01em',
-          WebkitTextStroke: '0.25px rgba(242, 236, 225, 0.65)',
-          textShadow: evaShadow,
-        },
-      },
-      {
-        code: 'HE',
-        holdMs: 2500,
-        cite: '— לוקס י״ד 23',
-        text: 'צֵא אֶל־הַדְּרָכִים וְאֶל־הַגְּדֵרוֹת\nוּפְצַר בָּהֶם לָבוֹא\nלְמַעַן יִמָּלֵא בֵיתִי׃',
-        style: {
-          fontFamily: "'Frank Ruhl Libre', serif",
-          fontStyle: 'normal',
-          fontWeight: 700,
-          fontSize: 'clamp(23px, 2.8vw, 30px)',
-          lineHeight: 1.44,
-          textShadow: evaShadow,
-        },
-      },
-    ];
-
-    const ScrambledVerseCarousel = () => {
-      const [idx, setIdx] = useState(0);
-
-      useEffect(() => {
-        let timer = 0;
-        const hold = (VERSES[idx] && VERSES[idx].holdMs) || 5500;
-        const schedule = (ms) => {
-          timer = window.setTimeout(() => {
-            if (document.hidden) {
-              schedule(1000);
-              return;
-            }
-            setIdx((i) => (i + 1) % VERSES.length);
-          }, ms);
-        };
-        schedule(hold);
-        return () => window.clearTimeout(timer);
-      }, [idx]);
-
-      const current = VERSES[idx] || VERSES[0];
-
-      return h(
-        R.Fragment,
-        null,
-        h(
-          ScrambledText,
-          {
-            effect: 'scramble',
-            radius: 100,
-            strength: 1,
-            trail: 0.6,
-            duration: 0.95,
-            speed: 0.5,
-            scrambleChars: '.:',
-            clickBurst: true,
-            intro: true,
-            style: current.style,
-          },
-          current.text
-        ),
-        h('div', { className: 'hero-scramble-cite' }, current.cite)
+        'Stop yelling at agents.\nLead a team that learns.'
       );
-    };
 
     this._scrambleRoot = window.ReactDOM.createRoot(mountNode);
-    this._scrambleRoot.render(h(ScrambledVerseCarousel));
+    this._scrambleRoot.render(h(HeroHeadline));
     this._initFlipCards();
   }
 

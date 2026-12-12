@@ -1,7 +1,9 @@
 # Kota
 
-Kota is a desktop workspace for working with multiple agents inside
-project-scoped rooms.
+**Stop yelling at agents. Lead a team that learns.**
+
+Kota is a macOS workspace for teams of coding agents. Run the CLI agents you
+already use in one project room.
 
 [Download for macOS](https://github.com/stabruriss/kota-app/releases/latest) · [kota.place](https://www.kota.place) · [5-min demo](https://www.youtube.com/watch?v=ZaMBv_L9Ivs) · [CLI compatibility](https://www.kota.place/docs/cli-host-compatibility/) · [Whitepaper](https://www.kota.place/docs/research/long-term-teammates/v1/)
 
