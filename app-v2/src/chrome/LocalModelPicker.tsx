@@ -1,4 +1,5 @@
 import { useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { AUTO_STRING_NO_JEV_COPY } from '../lib/string-routing';
 import { linkedCatalogProviders, localAuthProvider, localAuthMonogram, type LocalModelCatalog } from '../lib/local-auth';
 import { LocalModelDialog } from './LocalModelDialog';
 import { localModelOption } from '../lib/local-magpie';
@@ -105,11 +106,11 @@ export function LocalModelPicker({ value, selectedName, choices, disabled, label
       <span>{triggerLabel ?? (automatic ? 'Auto String' : selectedName || choice?.name || value || 'Choose a model')}{!automatic && <LocalModelCredit providerId={selectedProvider} />}</span><i aria-hidden="true">⌄</i>
     </button>
     {open && <LocalModelDialog title="Choose a Local model" subtitle="Choose Auto String or a linked model." onClose={() => setOpen(false)}
-      footer={autoRoute ? <><p className={!autoRoute.ready && !autoRoute.checking && !autoRoute.unavailable ? 'local-model-warning' : ''}>{autoRoute.checking ? 'Checking Jev…' : autoRoute.unavailable ? 'Jev settings unavailable. Retry in Puppeteer.' : autoRoute.ready ? autoRoute.note ?? 'For this agent only.' : autoRoute.rejected ? 'Jev key rejected. Update it in Puppeteer.' : 'Set up Jev to use Auto String'}</p><button type="button" className="local-model-text" onClick={() => { setOpen(false); autoRoute.onSettings(); }}>Jev settings</button></> : undefined}>
+      footer={autoRoute ? <><p className={autoRoute.rejected ? 'local-model-warning' : ''}>{autoRoute.checking ? 'Checking Jev…' : autoRoute.unavailable ? 'Jev settings unavailable. Retry in Puppeteer.' : autoRoute.ready ? autoRoute.note ?? 'For this agent only.' : autoRoute.rejected ? 'Jev key rejected. Update it in Puppeteer.' : AUTO_STRING_NO_JEV_COPY}</p><button type="button" className="local-model-text" onClick={() => { setOpen(false); autoRoute.onSettings(); }}>Jev settings</button></> : undefined}>
       <LocalModelList choices={choices} value={value} onSelect={next => { setOpen(false); onSelect(next); }}
         autoRoute={autoRoute ? <div role="group" aria-label="Kota Local"><div className="local-model-group-label">Kota Local</div>
-          <button type="button" className="local-model-option" role="option" disabled={!autoRoute.ready} aria-selected={automatic}
-            onClick={() => { setOpen(false); autoRoute.onEdit(); }}><StringIcon /><span><strong>Auto String</strong><small>{autoRoute.summary ?? 'String · Decisions by Jev'}</small></span><small>{autoRoute.checking ? 'Checking…' : autoRoute.unavailable ? 'Unavailable' : autoRoute.ready ? 'Edit routing' : autoRoute.rejected ? 'Update key' : 'Set up Jev'}</small></button>
+          <button type="button" className="local-model-option" role="option" disabled={autoRoute.checking} aria-selected={automatic}
+            onClick={() => { setOpen(false); autoRoute.onEdit(); }}><StringIcon /><span><strong>Auto String</strong><small>{autoRoute.summary ?? 'String · Decisions by Jev'}</small></span><small>{autoRoute.checking ? 'Checking…' : autoRoute.rejected ? 'Update key' : 'Edit routing'}</small></button>
         </div> : undefined} />
     </LocalModelDialog>}
   </div>;

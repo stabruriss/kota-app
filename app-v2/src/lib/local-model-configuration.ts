@@ -4,7 +4,8 @@ import { localLaunchAction } from './local-startup';
 import type { AutoRouteGroup } from './string-routing';
 
 export interface LocalModelConfiguration {
-  provider: string; id: string; thinking: string; autoRoute?: AutoRouteGroup;
+  /** `manual`: the saved String model (`model-N`) every input of this agent uses; absent means Auto. */
+  provider: string; id: string; thinking: string; autoRoute?: AutoRouteGroup; manual?: string;
 }
 interface Snapshot { value: LocalModelConfiguration | null; loaded: boolean; error: unknown; change: number }
 const stores = new Map<string, ReturnType<typeof createStore>>();
@@ -25,9 +26,10 @@ function createStore(projectRoot: string, agentId: string, key: string) {
     const task = (async () => {
       // Subscribe before the first read, so a racing save invalidates it.
       await watching;
-      const value = await localLaunchAction<{ model: string | null; thinkingLevel: string; autoRoute?: AutoRouteGroup }>(projectRoot, agentId, 'configuration');
+      const value = await localLaunchAction<{ model: string | null; thinkingLevel: string; autoRoute?: AutoRouteGroup; manual?: string }>(projectRoot, agentId, 'configuration');
       const slash = value.model?.indexOf('/') ?? -1;
-      const selected = slash > 0 ? { provider: value.model!.slice(0, slash), id: value.model!.slice(slash + 1), thinking: value.thinkingLevel, autoRoute: value.autoRoute } : null;
+      const selected = slash > 0 ? { provider: value.model!.slice(0, slash), id: value.model!.slice(slash + 1), thinking: value.thinkingLevel,
+        autoRoute: value.autoRoute, ...(value.manual ? { manual: value.manual } : {}) } : null;
       if (serial === generation) update({ value: selected, loaded: true, error: null });
       return serial === generation ? selected : snapshot.value;
     })().catch(error => {

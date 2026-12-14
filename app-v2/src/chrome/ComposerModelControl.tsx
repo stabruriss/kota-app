@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocalModelConfiguration } from '../lib/local-model-configuration';
 import { controlLocalWorkbench, localSnapshot, setOfflineLocalModel } from '../lib/local-rpc';
@@ -11,21 +11,18 @@ import { localModelName, LocalProviderIcon } from './LocalModelPicker';
 import { LocalModelCredit } from './LocalModelCredit';
 import '../styles/composer-model.css';
 
-/** Memory belongs to this App instance, not to a Pi session or saved SHELL. */
-export interface ComposerModelMemory {
-  choices: Map<string, AutoRouteModel>;
-  current: { projectRoot: string; agentId: string; routeModel?: string } | null;
-}
 const compact = (id: string) => [...id].length > 48 ? `…${[...id].slice(-48).join('')}` : id;
 const caption = (model: AutoRouteModel) => `${model.modelId.split('/').at(-1)} • ${model.thinkingLevel}`;
 
-export function ComposerModelControl({ projectRoot, agentId, name, memory }: {
-  projectRoot: string; agentId: string; name: string; memory: ComposerModelMemory;
+/** The String model choice is saved in this agent's SHELL.yaml and applies to every input, not only composer sends. */
+export function ComposerModelControl({ projectRoot, agentId, name }: {
+  projectRoot: string; agentId: string; name: string;
 }) {
   const key = JSON.stringify([projectRoot, agentId]);
   const configuration = useLocalModelConfiguration(projectRoot, agentId);
   const local = useTavernLocal(true), jev = useJevSettings(true);
-  const [choice, setChoice] = useState(() => memory.choices.get(key));
+  // `undefined`: nothing pending; `null`: Auto pending. Shown at once, dimmed until the save lands.
+  const [pending, setPending] = useState<string | null | undefined>(undefined);
   const [saving, setSaving] = useState(false), [error, setError] = useState<string | null>(null);
   const alive = useRef(true), operating = useRef(false);
   const current = useRef(configuration); current.current = configuration;
@@ -38,16 +35,13 @@ export function ComposerModelControl({ projectRoot, agentId, name, memory }: {
   const ordinaryLabel = !automatic && configured?.thinking
     ? `${entry ? localModelName(configured.provider, entry.name, entry.modelId) : model} • ${configured.thinking}`
     : undefined;
-  // An edited/reordered group must not silently make a remembered id mean a different model.
-  const selected = automatic ? group?.models.find(item => item.id === choice?.id && item.providerId === choice.providerId
-    && item.modelId === choice.modelId && item.thinkingLevel === choice.thinkingLevel) : undefined;
-  useLayoutEffect(() => {
-    memory.current = { projectRoot, agentId, ...(selected ? { routeModel: selected.id } : {}) };
-    if (configuration.loaded && !configuration.error && !selected) { memory.choices.delete(key); setChoice(undefined); }
-    return () => { if (memory.current?.projectRoot === projectRoot && memory.current.agentId === agentId) memory.current = null; };
-  }, [projectRoot, agentId, key, memory, selected, configuration.loaded, configuration.error]);
+  // Without a ready Jev key Auto cannot be on: the agent uses its saved choice, else the group's default model.
+  const noJev = !!jev.settings && !jev.settings.ready && !jev.loading && !jev.failed
+    && jev.settings.keys.find(item => item.providerId === jev.settings!.provider)?.status !== 'rejected';
+  const manual = pending !== undefined ? pending ?? undefined : configured?.manual;
+  const selected = automatic ? group?.models.find(item => item.id === manual) ?? (noJev ? group?.models.find(item => item.id === group.defaultModel) : undefined) : undefined;
 
-  const save = useCallback(async (provider: string, modelId: string, autoRoute?: AutoRouteGroup) => {
+  const save = useCallback(async (provider: string, modelId: string, autoRoute?: AutoRouteGroup, manualChoice?: string | null) => {
     if (operating.current) throw { code: 'local_busy' };
     operating.current = true; setSaving(true); setError(null);
     try {
@@ -56,8 +50,9 @@ export function ComposerModelControl({ projectRoot, agentId, name, memory }: {
       const live = await localSnapshot(agentId).catch(() => null);
       if (live && ['ready', 'busy'].includes(live.state)) {
         if (live.scope.projectRoot !== projectRoot) throw { code: 'local_session_changed' };
-        await controlLocalWorkbench(live.scope, { type: 'set_model', provider, modelId, ...(autoRoute ? { autoRoute } : {}) });
-      } else await setOfflineLocalModel(projectRoot, agentId, provider, modelId, autoRoute);
+        await controlLocalWorkbench(live.scope, { type: 'set_model', provider, modelId, ...(autoRoute ? { autoRoute } : {}),
+          ...(manualChoice !== undefined ? { manual: manualChoice } : {}) });
+      } else await setOfflineLocalModel(projectRoot, agentId, provider, modelId, autoRoute, manualChoice);
       const saved = await current.current.read(true);
       return saved?.autoRoute;
     } catch (failure) {
@@ -75,11 +70,12 @@ export function ComposerModelControl({ projectRoot, agentId, name, memory }: {
         onAutoRouteChange={next => save('kota', 'auto', next)}
         onOpen={() => void local.openModels()} onJevSettings={() => requestKotaLocalLink('puppeteer-jev')} />
     </div>
-    {automatic && group && <ComposerRouteChoice key={key} models={group.models} selected={selected?.id}
-      disabled={saving || !!configuration.error || jev.loading || jev.failed || !jev.settings?.ready}
+    {automatic && group && <ComposerRouteChoice key={key} models={group.models} selected={selected?.id} noJev={noJev} chosen={!!manual}
+      disabled={saving || !configuration.loaded || !!configuration.error || jev.loading}
+      onJevSettings={() => requestKotaLocalLink('puppeteer-jev')}
       onChoose={next => {
-        if (next) memory.choices.set(key, next); else memory.choices.delete(key);
-        memory.current = { projectRoot, agentId, ...(next ? { routeModel: next.id } : {}) }; setChoice(next);
+        setPending(next?.id ?? null);
+        void save('kota', 'auto', undefined, next?.id ?? null).catch(() => {}).finally(() => { if (alive.current) setPending(undefined); });
       }} />}
     {(error || !!configuration.error) && <span className="composer-model-error" role="status">{error || stringErrorText(configuration.error)}
       {configuration.error ? <button type="button" className="local-model-text" onClick={() => void configuration.read(true).catch(() => {})}>Retry</button> : null}
@@ -87,8 +83,9 @@ export function ComposerModelControl({ projectRoot, agentId, name, memory }: {
   </div>;
 }
 
-function ComposerRouteChoice({ models, selected, disabled, onChoose }: {
-  models: AutoRouteModel[]; selected?: string; disabled: boolean; onChoose: (model?: AutoRouteModel) => void;
+function ComposerRouteChoice({ models, selected, noJev, chosen, disabled, onChoose, onJevSettings }: {
+  models: AutoRouteModel[]; selected?: string; noJev: boolean; chosen: boolean; disabled: boolean;
+  onChoose: (model?: AutoRouteModel) => void; onJevSettings: () => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
@@ -108,19 +105,19 @@ function ComposerRouteChoice({ models, selected, disabled, onChoose }: {
   }, [anchor, close]);
   return <>
     <button ref={trigger} type="button" className="composer-model-small" disabled={disabled}
-      aria-haspopup="menu" aria-expanded={!!anchor} aria-label={model ? `Manual model: ${caption(model)}` : 'Auto String routing: Auto'} title={model ? caption(model) : 'Auto'}
+      aria-haspopup="menu" aria-expanded={!!anchor} aria-label={model ? `${chosen ? 'Manual' : 'Default'} model: ${caption(model)}` : 'Auto String routing: Auto'} title={model ? caption(model) : 'Auto'}
       onClick={() => anchor ? close(true) : open()}
       onKeyDown={event => { if (event.key === 'ArrowUp' || event.key === 'ArrowDown') { event.preventDefault(); open(); } }}>
       {model ? <span>{compact(model.modelId.split('/').at(-1)!)} • {model.thinkingLevel}</span> : <span className="composer-auto-on">on</span>}
     </button>
-    {anchor && <ComposerRouteFan anchor={anchor} models={models} selected={selected} trigger={trigger}
-      onChoose={next => { onChoose(next); close(true); }} onClose={() => close(true)} />}
+    {anchor && <ComposerRouteFan anchor={anchor} models={models} selected={selected} noJev={noJev} trigger={trigger}
+      onChoose={next => { onChoose(next); close(true); }} onJevSettings={() => { close(); onJevSettings(); }} onClose={() => close(true)} />}
   </>;
 }
 
-function ComposerRouteFan({ anchor, models, selected, trigger, onChoose, onClose }: {
-  anchor: DOMRect; models: AutoRouteModel[]; selected?: string; trigger: RefObject<HTMLButtonElement>;
-  onChoose: (model?: AutoRouteModel) => void; onClose: () => void;
+function ComposerRouteFan({ anchor, models, selected, noJev, trigger, onChoose, onJevSettings, onClose }: {
+  anchor: DOMRect; models: AutoRouteModel[]; selected?: string; noJev: boolean; trigger: RefObject<HTMLButtonElement>;
+  onChoose: (model?: AutoRouteModel) => void; onJevSettings: () => void; onClose: () => void;
 }) {
   const menu = useRef<HTMLDivElement>(null), [hover, setHover] = useState<string | null>(null), [focused, setFocused] = useState<string | null>(null);
   const right = anchor.left < Math.min(360, innerWidth / 2);
@@ -149,10 +146,12 @@ function ComposerRouteFan({ anchor, models, selected, trigger, onChoose, onClose
       const showFull = (hover ?? focused) === id && !!model;
       return <div key={id} className={`composer-fan-position${showFull ? ' hovered' : ''}`}
         style={{ bottom: 12 + (items.length - 1 - index) * step, [right ? 'left' : 'right']: 8 + Math.round((1 - t) * 16), '--fan-angle': `${(right ? -1 : 1) * t * 8}deg` } as CSSProperties}>
-        <button type="button" role="menuitemradio" aria-checked={selected === model?.id} className="composer-fan-item"
-          aria-label={model ? `${model.providerId} / ${model.modelId} • ${model.thinkingLevel}` : 'Auto'}
-          onPointerEnter={() => setHover(id)} onPointerLeave={() => setHover(active => active === id ? null : active)} onFocus={() => setFocused(id)} onBlur={() => setFocused(active => active === id ? null : active)} onClick={() => onChoose(model)}>
-          <span className="composer-fan-short">{model ? `${compact(model.modelId)} • ${model.thinkingLevel}` : 'Auto'}</span>
+        <button type="button" role="menuitemradio" aria-checked={selected === model?.id} aria-disabled={!model && noJev ? true : undefined}
+          className={`composer-fan-item${!model && noJev ? ' needs-jev' : ''}`}
+          aria-label={model ? `${model.providerId} / ${model.modelId} • ${model.thinkingLevel}` : noJev ? 'Auto needs Jev. Open Jev settings' : 'Auto'}
+          onPointerEnter={() => setHover(id)} onPointerLeave={() => setHover(active => active === id ? null : active)} onFocus={() => setFocused(id)} onBlur={() => setFocused(active => active === id ? null : active)}
+          onClick={() => !model && noJev ? onJevSettings() : onChoose(model)}>
+          <span className="composer-fan-short">{model ? `${compact(model.modelId)} • ${model.thinkingLevel}` : noJev ? 'Auto needs Jev' : 'Auto'}</span>
           <span className="composer-fan-provider">{model ? <LocalProviderIcon providerId={model.providerId} /> : <span className="composer-auto-on">on</span>}</span>
           {showFull && model && <span className="composer-fan-full" aria-hidden="true" style={{ maxWidth: Math.max(120, width - 70) }}>{model.modelId} • {model.thinkingLevel} <LocalModelCredit providerId={model.providerId} /></span>}
         </button>

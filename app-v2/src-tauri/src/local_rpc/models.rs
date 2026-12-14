@@ -338,7 +338,7 @@ pub(crate) fn resolve_selection(backend: &Backend, model: &ModelSelection, think
     auto_route: Option<&super::auto_route::Group>, query: &super::query::Query) -> LocalResult<ResolvedRecruit> {
     if super::auto_route::is_auto(model) {
         query.stage("credential_status")?;
-        return super::auto_route::resolved(&backend.owned, auto_route);
+        return super::auto_route::resolved(auto_route);
     }
     resolve_model_observed(backend, model, thinking, query)
 }
@@ -346,7 +346,7 @@ pub(crate) fn resolve_selection(backend: &Backend, model: &ModelSelection, think
 pub(crate) fn gate_resolved(backend: &Backend, model: &ResolvedRecruit, query: &super::query::Query) -> LocalResult<()> {
     query.stage("credential_status")?;
     if model.provider_id == super::auto_route::PROVIDER && model.model_id == super::auto_route::MODEL {
-        super::auto_route::gate(&backend.owned, model.auto_route.as_ref())?;
+        super::auto_route::gate(model.auto_route.as_ref())?;
         return query.renewed().check("credential_status");
     }
     validate_model(&ModelSelection { provider_id: model.provider_id.clone(), model_id: model.model_id.clone() })?;
@@ -369,7 +369,7 @@ pub(crate) fn resolve_local_recruit_config(
         model_id: selection.model_id,
     };
     if super::auto_route::is_auto(&model) {
-        return super::auto_route::resolved(&backend.owned, selection.auto_route.as_ref());
+        return super::auto_route::resolved(selection.auto_route.as_ref());
     }
     resolve_model(backend, &model, selection.thinking_level.as_deref().unwrap_or(INITIAL_THINKING_LEVEL))
 }

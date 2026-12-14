@@ -927,29 +927,21 @@ it('uses normal Local sending from an offline workbench without the terminal Wak
 });
 
 
-it('wires composer overrides through Local submit and takeover, keeps them sticky, and omits them again on Auto', async () => {
+it('saves a composer manual choice to the agent instead of putting a model on each send', async () => {
   const autoRoute: AutoRouteGroup = { threshold: .5, defaultModel: 'model-1', models: [
     { id: 'model-1', providerId: 'fixture', modelId: 'base', thinkingLevel: 'off', intent: 'One' },
     { id: 'model-2', providerId: 'fixture', modelId: 'other', thinkingLevel: 'high', intent: 'Two' },
   ] };
-  const { submit, spawn } = await mount([localId, terminalId], [], { model: 'kota/auto', thinkingLevel: 'off', autoRoute });
+  const { submit } = await mount([localId, terminalId], [], { model: 'kota/auto', thinkingLevel: 'off', autoRoute });
+  const control = vi.spyOn(local, 'controlLocalWorkbench').mockResolvedValue({} as never);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Auto String routing: Auto' })).toBeEnabled());
   await userEvent.click(screen.getByRole('button', { name: 'Auto String routing: Auto' }));
   await userEvent.click(screen.getByRole('menuitemradio', { name: 'fixture / other • high' }));
-  submit.mockRejectedValueOnce(new pty.AgentSessionLeaseConflictError(conflict));
-  spawn.mockRejectedValueOnce(new pty.AgentSessionLeaseConflictError(conflict));
-  await send('Manual takeover');
-  const dialog = await screen.findByRole('dialog', { name: 'Copper is running in another window' });
-  expect(submit.mock.calls[0][0]).toMatchObject({ agentId: localId, routeModel: 'model-2', text: 'Manual takeover' });
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Yes, takeover here.' }));
-  await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
-  expect(submit.mock.calls[1][0]).toEqual(submit.mock.calls[0][0]);
-  await send('Still manual'); await waitFor(() => expect(submit).toHaveBeenCalledTimes(3));
-  expect(submit.mock.calls[2][0].routeModel).toBe('model-2');
-  await userEvent.click(screen.getByRole('button', { name: 'Manual model: other • high' }));
-  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Auto' }));
-  await send('Automatic again'); await waitFor(() => expect(submit).toHaveBeenCalledTimes(4));
-  expect(submit.mock.calls[3][0]).not.toHaveProperty('routeModel');
+  await waitFor(() => expect(control).toHaveBeenCalledOnce());
+  expect(control.mock.calls[0][1]).toEqual({ type: 'set_model', provider: 'kota', modelId: 'auto', manual: 'model-2' });
+  await send('After the choice'); await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  expect(submit.mock.calls[0][0]).toMatchObject({ agentId: localId, text: 'After the choice' });
+  expect(submit.mock.calls[0][0]).not.toHaveProperty('routeModel');
   await userEvent.click(screen.getByTestId(`chip-${terminalId}`));
   await waitFor(() => expect(screen.queryByTestId('composer-model-controls')).not.toBeInTheDocument());
 });

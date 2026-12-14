@@ -556,6 +556,9 @@ struct ShellYaml {
     /// Local only: this model group stays while a concrete model is selected.
     #[serde(default, rename = "auto-route")]
     auto_route: Option<local_rpc::auto_route::ShellGroup>,
+    /// Local only: the manual String choice every input uses while Auto is off.
+    #[serde(default, rename = "auto-route-manual")]
+    auto_route_manual: Option<local_rpc::auto_route::ShellManual>,
     #[serde(default)]
     skills: Vec<String>,
     #[serde(default)]
@@ -617,6 +620,9 @@ struct ProjectAgentSaveRequest {
     effort: Option<String>,
     #[serde(default)]
     auto_route: Option<local_rpc::auto_route::Group>,
+    /// Explicit Apply opt-in. Other saves retain the agent's matching manual choice.
+    #[serde(default)]
+    enable_auto_string: bool,
     #[serde(default)]
     avatar_id: Option<String>,
     #[serde(default)]
@@ -1938,11 +1944,15 @@ fn local_detail_selection_request(shell: &ShellYaml, request: &ProjectAgentSaveR
         else { shell.auto_route.clone() };
     let model_changed = normalize_model_for_cli(pty::agent::AgentCli::KotaLocal, model)
         != normalize_model_for_cli(pty::agent::AgentCli::KotaLocal, shell.model.as_deref().unwrap_or("default"));
-    if !model_changed && shell.effort.as_deref() == effort && shell.auto_route == group { return Ok(None); }
+    let enable_auto = request.enable_auto_string && model == local_rpc::auto_route::MODEL_ARG;
+    let clear_manual = enable_auto && shell.auto_route_manual.is_some();
+    if !model_changed && !clear_manual && shell.effort.as_deref() == effort && shell.auto_route == group { return Ok(None); }
     local_rpc::models::validate_saved_selection(model, effort).map_err(|e| e.to_string())?;
     let selected = local_rpc::models::selected_model(Some(model)).map_err(|e| e.to_string())?;
-    Ok(Some(serde_json::json!({"type":"set_model","provider":selected.provider_id,"modelId":selected.model_id,
-        "level":local_rpc::models::saved_thinking(effort),"autoRoute":request.auto_route,"shellRevision":request.shell_revision})))
+    let mut selection = serde_json::json!({"type":"set_model","provider":selected.provider_id,"modelId":selected.model_id,
+        "level":local_rpc::models::saved_thinking(effort),"autoRoute":request.auto_route,"shellRevision":request.shell_revision});
+    if enable_auto { selection["manual"] = serde_json::Value::Null; }
+    Ok(Some(selection))
 }
 
 #[tauri::command]
@@ -3598,8 +3608,9 @@ impl SourceSnapshot {
         profile.avatar_id = self.avatar_id.clone();
         profile.skills = self.skills.clone();
         profile.ghost = self.ghost.clone();
-        profile.shell = fs::read_to_string(&self.shell_path)
-            .map_err(|err| format!("read {}: {err}", self.shell_path))?;
+        // The manual String choice is this agent's own state; a hero never takes it.
+        profile.shell = without_auto_route_manual(&fs::read_to_string(&self.shell_path)
+            .map_err(|err| format!("read {}: {err}", self.shell_path))?);
         Ok(())
     }
 }
@@ -3991,6 +4002,8 @@ fn materialize_tavern_incarnation(
     };
     let cli = cli_from_shell(&shell, &request.profile)?;
     normalize_shell_for_cli(&mut shell, cli);
+    // A recruit starts without a manual String choice, whatever the template text holds.
+    shell.auto_route_manual = None;
     sync_shell_launch_args(&mut shell, cli);
     // New recruit / template incarnation is born from the project's local
     // source HEAD, not workspace.base_ref (= origin/<default> for GitHub
@@ -6921,9 +6934,8 @@ fn save_project_agent_detail(
         || next_effort != previous_shell.effort || next_auto_route != previous_shell.auto_route) {
         local_rpc::models::validate_saved_selection(model, next_effort.as_deref()).map_err(|e| e.to_string())?;
         if model == local_rpc::auto_route::MODEL_ARG {
-            // Shape and two small owned-file reads only: no Pi or auth IO under the metadata lock.
-            let owned = local_rpc::owned::OwnedDirectory::new(&kota_home_dir());
-            local_rpc::auto_route::gate(&owned, request.auto_route.as_ref()).map_err(|e| e.to_string())?;
+            // Shape only: no Pi, auth or Jev IO under the metadata lock.
+            local_rpc::auto_route::gate(request.auto_route.as_ref()).map_err(|e| e.to_string())?;
         }
     }
     let next_avatar_id = request
@@ -6963,6 +6975,13 @@ fn save_project_agent_detail(
     shell.model = Some(normalize_model_for_cli(cli, model).to_string());
     shell.effort = next_effort;
     shell.auto_route = next_auto_route;
+    // After a group edit the saved manual choice names one of its cards, or is dropped.
+    if let Some(group) = shell.auto_route.as_ref().filter(|group| cli == pty::agent::AgentCli::KotaLocal && !group.is_empty()) {
+        let manual = (request.enable_auto_string && model == local_rpc::auto_route::MODEL_ARG).then_some(None);
+        if let (_, Some(store)) = local_rpc::auto_route::settle_manual(&group.group(), manual, shell.auto_route_manual.as_ref()) {
+            shell.auto_route_manual = store;
+        }
+    }
     shell.skills = next_skills;
     sync_shell_launch_args(&mut shell, cli);
     let skills_changed = previous_shell.skills != shell.skills;
@@ -8831,13 +8850,33 @@ fn latest_claude_session_id_in(projects_dir: &Path, cwd: &Path) -> Result<Option
 }
 
 fn claude_project_dir_name(cwd: &Path) -> String {
-    cwd.to_string_lossy()
-        .chars()
-        .map(|ch| match ch {
-            '/' | '\\' | '.' => '-',
-            other => other,
+    fn push_base36(out: &mut String, n: u32) {
+        if n >= 36 {
+            push_base36(out, n / 36);
+        }
+        out.push(char::from_digit(n % 36, 36).unwrap());
+    }
+
+    // Claude Code keeps ASCII letters and digits, replacing each other UTF-16
+    // code unit with '-'. Its long-name suffix hashes the original path.
+    let path = cwd.to_string_lossy();
+    let mut name: String = path
+        .encode_utf16()
+        .map(|unit| {
+            char::from_u32(unit.into())
+                .filter(char::is_ascii_alphanumeric)
+                .unwrap_or('-')
         })
-        .collect()
+        .collect();
+    if name.len() > 200 {
+        let hash = path.encode_utf16().fold(0i32, |h, unit| {
+            h.wrapping_mul(31).wrapping_add(i32::from(unit))
+        });
+        name.truncate(200);
+        name.push('-');
+        push_base36(&mut name, hash.unsigned_abs());
+    }
+    name
 }
 
 fn latest_jsonl_stem_by_mtime(dir: &Path) -> Result<Option<String>, String> {
@@ -9245,7 +9284,22 @@ fn shell_auto_route_text(shell: &ShellYaml, provider: &str) -> String {
         lines.extend([format!("    - id: {}", yaml_quote(&model.id)), format!("      model: {}", yaml_quote(&model.model)),
             format!("      effort: {}", yaml_quote(&model.effort)), format!("      intent: {}", yaml_quote(&model.intent))]);
     }
+    if let Some(manual) = &shell.auto_route_manual {
+        lines.extend(["auto-route-manual:".to_string(), format!("  model: {}", yaml_quote(&manual.model)),
+            format!("  effort: {}", yaml_quote(&manual.effort))]);
+    }
     lines.join("\n")
+}
+
+/// SHELL text without its top-level `auto-route-manual` entry; every other line stays as written.
+fn without_auto_route_manual(text: &str) -> String {
+    let mut inside = false;
+    text.split_inclusive('\n').filter(|line| {
+        if line.starts_with("auto-route-manual:") { inside = true; return false; }
+        if inside && (line.starts_with(' ') || line.starts_with('\t')) { return false; }
+        inside = false;
+        true
+    }).collect()
 }
 
 fn compile_shell_yaml_text(shell: &ShellYaml) -> String {
@@ -15217,6 +15271,24 @@ zai          glm-5.2           1M       131.1K   yes       no
     }
 
     #[test]
+    fn a_local_manual_choice_round_trips_after_its_group_and_never_appears_without_one() {
+        let pair = auto_route_group(("fable/reason", "high"), ("fable/plain", "off"));
+        let plain = ShellYaml { provider: Some("kota-local".into()), command: Some("kota-local".into()), model: Some("kota/auto".into()),
+            effort: Some("off".into()), auto_route: Some((&pair).into()), ..ShellYaml::default() };
+        let manual = ShellYaml { auto_route_manual: local_rpc::auto_route::ShellManual::of(&pair, "model-2"), ..plain.clone() };
+        let text = compile_shell_yaml_text(&manual);
+        assert_eq!(text, compile_shell_yaml_text(&plain).replace("effort: off\n",
+            "auto-route-manual:\n  model: \"fable/plain\"\n  effort: \"off\"\neffort: off\n"));
+        assert_eq!(parse_shell_yaml(&text).unwrap(), manual);
+        let orphan = ShellYaml { auto_route: None, ..manual.clone() };
+        assert!(!compile_shell_yaml_text(&orphan).contains("auto-route-manual"));
+        // A hero takes the agent's SHELL text without the choice; every other line stays.
+        assert_eq!(without_auto_route_manual(&text), compile_shell_yaml_text(&plain));
+        assert_eq!(without_auto_route_manual("model: kota/auto\nauto-route-manual: {model: a/b, effort: off}\nskills: []\n"),
+            "model: kota/auto\nskills: []\n");
+    }
+
+    #[test]
     fn local_shell_text_round_trips_an_empty_group_without_enabling_routing() {
         let shell = ShellYaml { provider: Some("kota-local".into()), command: Some("kota-local".into()),
             model: Some("fable/plain".into()), effort: Some("high".into()), auto_route: Some(local_rpc::auto_route::ShellGroup {
@@ -15233,17 +15305,18 @@ zai          glm-5.2           1M       131.1K   yes       no
     #[test]
     fn other_providers_never_write_an_auto_route_group_and_stay_byte_identical() {
         let pair = auto_route_group(("fable/reason", "high"), ("fable/plain", "off"));
+        let manual = local_rpc::auto_route::ShellManual::of(&pair, "model-2");
         for provider in ["claude", "codex", "antigravity", "opencode", "pi", "kimi"] {
             let plain = ShellYaml { provider: Some(provider.into()), command: Some(provider.into()), model: Some("default".into()),
                 effort: Some("high".into()), skills: vec!["frontend-design".into()], args: vec!["--fixture".into()], ..ShellYaml::default() };
-            let carrying = ShellYaml { auto_route: Some((&pair).into()), ..plain.clone() };
+            let carrying = ShellYaml { auto_route: Some((&pair).into()), auto_route_manual: manual.clone(), ..plain.clone() };
             let text = compile_shell_yaml_text(&carrying);
             assert_eq!(text, compile_shell_yaml_text(&plain), "{provider}");
             assert!(!text.contains("auto-route"), "{provider}");
         }
         // The exact pre-Auto-Route bytes for a terminal provider.
         let codex = ShellYaml { provider: Some("codex".into()), command: Some("codex".into()), model: Some("gpt-5.5".into()),
-            effort: Some("high".into()), auto_route: Some((&pair).into()), skills: vec!["frontend-design".into()], args: vec![] };
+            effort: Some("high".into()), auto_route: Some((&pair).into()), auto_route_manual: manual, skills: vec!["frontend-design".into()], args: vec![] };
         assert_eq!(compile_shell_yaml_text(&codex), "# SHELL.yaml\nprovider: codex\ncommand: codex\ncwd: \"$KOTA_WORKTREE_ROOT\"\nmodel: gpt-5.5\neffort: high\nskills:\n  - \"frontend-design\"\nargs:\n  []\n");
     }
 
@@ -15255,6 +15328,7 @@ zai          glm-5.2           1M       131.1K   yes       no
             model: Some("gpt-5.5".into()),
             effort: Some("high".into()),
             auto_route: None,
+            auto_route_manual: None,
             skills: strings(&["frontend-design"]),
             args: vec![],
         };
@@ -16044,9 +16118,14 @@ zai          glm-5.2           1M       131.1K   yes       no
     fn claude_project_dir_name_matches_project_storage() {
         assert_eq!(
             claude_project_dir_name(Path::new(
-                "/Users/example/Kota/Workspaces/demo/.agent-workspaces/alice"
+                "/Users/example/Workspaces/local_demo_2.1/.agent-workspaces/alice"
             )),
-            "-Users-example-Kota-Workspaces-demo--agent-workspaces-alice"
+            "-Users-example-Workspaces-local-demo-2-1--agent-workspaces-alice"
+        );
+        let slug = "a".repeat(193);
+        assert_eq!(
+            claude_project_dir_name(Path::new(&format!("/local_{slug}_🌙"))),
+            format!("-local-{slug}-fd0uri")
         );
     }
 

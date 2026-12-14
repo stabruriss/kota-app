@@ -1,5 +1,5 @@
-/* Right column system cards: one height, piles, drag. Logic lives in lib/rail-deck.ts. */
-.system-agent-stack { --rail-card: 112px; --rail-step: 10px; --rail-gap: 8px; position: relative; isolation: isolate; }
+/* Right column system cards: piles and drag. Each card is as tall as its content. Logic lives in lib/rail-deck.ts. */
+.system-agent-stack { --rail-step: 10px; --rail-gap: 8px; position: relative; isolation: isolate; }
 .system-agent-stack > .sr-footer-slot { order: 1000; flex: none; }
 
 /* ── Slots ────────────────────────────────────────────────────────────
@@ -11,6 +11,8 @@
 .rail-slot.is-deep { visibility: hidden; }
 .rail-lift { position: relative; transform-origin: 50% 100%; }
 .rail-slot.is-under > .rail-lift { position: absolute; inset-inline: 0; bottom: calc((var(--depth) - var(--shown)) * var(--rail-step)); transform: scale(calc(1 - .0436 * var(--shown))); }
+/* A buried card shows only its bottom edges; whatever is taller than the card on top is cut away. rail-motion.ts holds the same cut. */
+.rail-slot.is-under > .rail-lift { clip-path: inset(calc(100% - 36px) -16px -16px -16px); }
 .rail-raise { position: relative; border-radius: var(--r-md); background: #1c1d1f; transition: transform 170ms cubic-bezier(.2,.8,.2,1),box-shadow 220ms ease,filter 200ms ease,background-color 260ms ease; }
 .rail-slot.in-pile .rail-raise { box-shadow: 0 3px 7px -3px rgba(0,0,0,.8); }
 .rail-slot.is-under .rail-raise { background: #26262a; }
@@ -18,34 +20,19 @@
 .rail-raise::after { content: ''; position: absolute; inset: 0; z-index: 3; border-radius: inherit; pointer-events: none; background-color: rgba(9,9,11,calc(.16 * var(--shown)));
   box-shadow: inset 0 0 0 1px rgba(226,211,180,var(--rim,0)),inset 0 1px 7px rgba(226,211,180,calc(var(--rim,0) * .2)); transition: box-shadow 140ms ease-out,background-color 260ms ease; }
 
-/* ── Every card at one height ─────────────────────────────────────── */
-.rail-raise > :first-child { grid-template-rows: minmax(34px,auto); align-content: start; gap: 6px; height: var(--rail-card); padding: 12px 10px; }
-/* Content that needs more room gets it only while its card is on top. */
-.rail-slot[data-expanded].is-top .rail-raise > :first-child { height: auto; min-height: var(--rail-card); }
-.rail-slot.is-under .rail-raise > :first-child { overflow: hidden; }
+/* ── Cards at their own height ──────────────────────────────────── */
+/* An exposed edge is 10 px, and opens 1.5 px more on hover: content keeps at least 12 px from the bottom. */
+.rail-raise > :first-child { padding-bottom: 12px; }
+/* Content that makes a card taller appears only once deck.grow() has measured the card, so the cards below slide. */
+.rail-slot:not([data-expanded]) :is(.bartender-pull-conflict-picker, .violet-summary-fault-body) { display: none; }
 
-.rail-raise .violet-summary-bullets { height: 36px; max-height: none; padding: 1px 7px; line-height: 16px; scrollbar-width: thin; scrollbar-color: #655f6a transparent; }
-.rail-raise .violet-summary-bullets li + li { margin-top: 0; }
-.rail-raise .violet-card:has(.violet-summary-fault) .violet-summary-bullets { height: 20px; }
-.rail-raise .violet-summary-fault { margin-top: -4px; }
-
-.rail-raise .bartender-copy { gap: 1px; }
-/* The line may run on into the empty action row; next to an action it keeps three rows, the last one with a link, and scrolls. */
-.rail-raise .bartender-bubble { line-height: 12px; }
-.rail-raise .bartender-card:has(.bartender-actions > *) .bartender-bubble { max-height: 40px; }
-.rail-raise .bartender-actions { display: flex; flex-wrap: wrap; }
-.rail-raise .bartender-actions > * { flex: 1 1 0; min-width: 0; }
-.rail-raise .bartender-actions > .bartender-pull-conflict-picker { flex-basis: 100%; }
-.bartender-action-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-
-.rail-raise .ember-status { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-
-.rail-raise .dance-sentinel-row { margin-top: 0; }
-
-.rail-slot .rail-raise > .lm-card .lm-latest { gap: 0; padding: 0; border: 0; background: none; }
-.rail-raise .lm-latest-meta { line-height: 1.25; }
-.rail-raise .lm-latest-text { line-height: 15px; }
-.rail-raise .lm-muted-note { line-height: 14px; }
+/* The project's GitHub account: a lamp for the sign-in state, on the avatar's centre line (avatar 34 px, lamp 6 px). */
+.bartender-account { justify-self: start; display: flex; align-items: center; gap: 5px; min-width: 0; margin: -3px 0 0 calc((34px - 6px) / 2); color: var(--text-3); font: 600 10.5px/1 var(--font-sans); white-space: nowrap; }
+.bartender-account-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
+.bartender-account-lamp { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #3d3a36; box-shadow: inset 0 0 0 1px rgba(0,0,0,.45); }
+.bartender-account[data-login=on] .bartender-account-lamp { background: #9be15d; box-shadow: 0 0 5px rgba(155,225,93,.8),inset 0 0 1px rgba(214,255,170,.9); }
+.bartender-account[data-login=expired] .bartender-account-lamp { background: #e2b065; box-shadow: 0 0 5px rgba(226,176,101,.75); }
+.rail-slot.is-under .bartender-account { visibility: hidden; }
 
 /* ── Hover: a thin rim, a hair of lift, the pile breathes open ─────── */
 .rail-slot[data-hot] .rail-raise { --rim: .3; }
@@ -66,6 +53,9 @@
 .rail-slot[data-hot] .rail-knob,.rail-knob:focus-visible { opacity: 1; transform: none; pointer-events: auto; }
 .rail-slot[data-hot] .rail-knob:hover,.rail-knob:focus-visible { color: #fff3d6; border-color: #edc086; filter: brightness(1.12); transform: scale(1.12); transition-delay: 0ms; outline: none; }
 .rail-slot[data-hot] .rail-knob:active { transform: scale(.9); transition-duration: 70ms; }
+/* A card opening up from under a shorter one is cut at its pile's top line while it moves (rail-motion.ts); its knobs sit
+   across that line, so they are gone at once and fade in as usual when it lands. Only unseen: a second click still flips. */
+.rail-slot[data-opening] .rail-knob { opacity: 0; transition: none; }
 .rail-slot[data-through] { pointer-events: none; }
 .rail-tip { position: absolute; z-index: 6; top: -10px; left: 21px; width: max-content; max-width: calc(100% - 48px); padding: 2px 9px; border: 1px solid #716653; border-radius: 9px; background: #252522; color: #e5d9c4; font: 11px/1.5 var(--font-sans); white-space: pre-line; box-shadow: 0 6px 16px rgba(0,0,0,.6); pointer-events: none;
   opacity: 0; transform: translateY(-3px); transition: opacity 120ms,transform 120ms; }

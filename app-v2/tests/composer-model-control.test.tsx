@@ -1,7 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ComposerModelControl, type ComposerModelMemory } from '../src/chrome/ComposerModelControl';
+import { ComposerModelControl } from '../src/chrome/ComposerModelControl';
 import { useLocalWorkbenchLaunch } from '../src/hooks/useLocalWorkbenchLaunch';
 import { InputBar, type InputBarProps } from '../src/chrome/InputBar';
 import * as configuration from '../src/lib/local-configuration';
@@ -23,12 +23,11 @@ const group: AutoRouteGroup = { threshold: .5, defaultModel: 'model-1', models: 
   { id: 'model-1', providerId: 'fixture', modelId: 'base', thinkingLevel: 'high', intent: 'Complex work.' },
   { id: 'model-2', providerId: 'magpie', modelId: 'upstream/long-model', thinkingLevel: 'low', intent: 'Light work.' },
 ] };
-let saved: { model: string; thinkingLevel: string; autoRoute: AutoRouteGroup }, memory: ComposerModelMemory;
+let saved: { model: string; thinkingLevel: string; autoRoute: AutoRouteGroup; manual?: string };
 let changed: (() => void) | undefined;
 beforeEach(() => {
   ipc.ready = true; changed = undefined;
   saved = { model: 'kota/auto', thinkingLevel: 'off', autoRoute: structuredClone(group) };
-  memory = { choices: new Map(), current: null };
   vi.spyOn(configuration, 'onLocalConfiguration').mockImplementation(async (_root, _id, callback) => {
     changed = () => callback({ projectRoot: root, agentId: id, revision: 'new' }); return () => { changed = undefined; };
   });
@@ -41,18 +40,24 @@ beforeEach(() => {
   ] });
   vi.spyOn(magpie, 'probeMagpie').mockResolvedValue({ settings: { mode: 'local', ip: '', port: 0 }, linked: false, keySaved: false, modelCount: 0, defaultKey: 'fixture' });
   vi.spyOn(rpc, 'localSnapshot').mockRejectedValue('offline');
-  vi.spyOn(rpc, 'setOfflineLocalModel').mockImplementation(async (_root, _id, provider, modelId, autoRoute) => {
-    saved = { model: `${provider}/${modelId}`, thinkingLevel: 'off', autoRoute: autoRoute ?? saved.autoRoute };
-    changed?.(); return { provider, modelId, thinkingLevel: 'off', autoRoute: saved.autoRoute };
+  vi.spyOn(rpc, 'setOfflineLocalModel').mockImplementation(async (_root, _id, provider, modelId, autoRoute, manual) => {
+    saved = { ...saved, model: `${provider}/${modelId}`, thinkingLevel: 'off', autoRoute: autoRoute ?? saved.autoRoute };
+    if (manual !== undefined) { if (manual) saved.manual = manual; else delete saved.manual; }
+    changed?.(); return { provider, modelId, thinkingLevel: 'off', autoRoute: saved.autoRoute, ...(saved.manual ? { manual: saved.manual } : {}) };
   });
   vi.spyOn(rpc, 'controlLocalWorkbench').mockResolvedValue({} as never);
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 function control(agentId = id, projectRoot = root) {
-  return <ComposerModelControl key={`${projectRoot}:${agentId}`} projectRoot={projectRoot} agentId={agentId} name="Copper" memory={memory} />;
+  return <ComposerModelControl key={`${projectRoot}:${agentId}`} projectRoot={projectRoot} agentId={agentId} name="Copper" />;
 }
 async function ready() {
   await waitFor(() => expect(screen.getByRole('button', { name: 'Auto String routing: Auto' })).toBeEnabled());
+}
+/** The manual control once its save has landed (it is disabled while saving). */
+async function savedManual() {
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Manual model: long-model • low' })).toBeEnabled());
+  return screen.getByRole('button', { name: 'Manual model: long-model • low' });
 }
 async function chooseOverride() {
   await userEvent.click(screen.getByRole('button', { name: 'Auto String routing: Auto' }));
@@ -107,18 +112,26 @@ it('discards a late initial configuration read after an event starts a fresher r
   expect(screen.queryByRole('button', { name: 'Auto String routing: Auto' })).not.toBeInTheDocument();
 });
 
-it('keeps manual choice across unmounts but isolates owners and clears a remapped group id', async () => {
+it('saves a manual choice to the agent, shows it at once while saving, reads it back after a remount, and follows the saved file', async () => {
+  let finish!: () => void;
+  vi.mocked(rpc.setOfflineLocalModel).mockImplementationOnce(async (_root, _id, _provider, _modelId, _group, manual) => {
+    await new Promise<void>(resolve => { finish = resolve; });
+    saved.manual = manual ?? undefined; changed?.(); return { provider: 'kota', modelId: 'auto', thinkingLevel: 'off', autoRoute: saved.autoRoute };
+  });
   const view = render(control()); await ready(); await chooseOverride();
-  expect(memory.current).toEqual({ projectRoot: root, agentId: id, routeModel: 'model-2' });
+  expect(rpc.setOfflineLocalModel).toHaveBeenCalledWith(root, id, 'kota', 'auto', undefined, 'model-2');
+  // Shown at once, dimmed until the save lands; the input bar is not involved.
+  expect(screen.getByRole('button', { name: 'Manual model: long-model • low' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Local model' })).toHaveTextContent('Auto Off');
+  await act(async () => finish());
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Manual model: long-model • low' })).toBeEnabled());
   expect(screen.getByRole('button', { name: 'Local model' })).not.toHaveTextContent('•');
   expect(screen.getByRole('button', { name: 'Manual model: long-model • low' })).not.toHaveTextContent('upstream/');
-  expect(rpc.setOfflineLocalModel).not.toHaveBeenCalled(); expect(rpc.controlLocalWorkbench).not.toHaveBeenCalled();
-  view.rerender(control('agent-other')); await ready();
-  expect(memory.current?.routeModel).toBeUndefined();
-  view.rerender(control()); await screen.findByRole('button', { name: 'Manual model: long-model • low' });
-  saved.autoRoute.models[1].modelId = 'replacement'; await act(async () => changed?.()); await ready();
-  expect(memory.current?.routeModel).toBeUndefined(); expect(memory.choices.size).toBe(0);
+  expect(rpc.controlLocalWorkbench).not.toHaveBeenCalled();
+  view.unmount(); render(control());
+  await screen.findByRole('button', { name: 'Manual model: long-model • low' });
+  // The saved file is the only owner: when it drops the choice (for example after a group edit), Auto shows.
+  delete saved.manual; await act(async () => changed?.()); await ready();
 });
 
 it('opens a lazy portal on click or keyboard only, keeps it on pointer departure, and does not discover providers', async () => {
@@ -141,9 +154,10 @@ it('opens a lazy portal on click or keyboard only, keeps it on pointer departure
   act(() => { vi.advanceTimersByTime(1000); }); expect(screen.getByRole('menu')).toBeInTheDocument();
   fireEvent.click(trigger); expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   vi.useRealTimers(); await chooseOverride();
-  await userEvent.click(screen.getByRole('button', { name: 'Manual model: long-model • low' }));
+  await userEvent.click(await savedManual());
   await userEvent.click(screen.getByRole('menuitemradio', { name: 'Auto' }));
-  expect(memory.current?.routeModel).toBeUndefined(); expect(memory.choices.size).toBe(0);
+  await waitFor(() => expect(saved.manual).toBeUndefined());
+  expect(vi.mocked(rpc.setOfflineLocalModel).mock.calls.at(-1)?.[5]).toBeNull();
   expect(magpie.probeMagpie).not.toHaveBeenCalled();
 });
 
@@ -220,13 +234,13 @@ it('keeps the Auto pill visible on hover and keyboard focus, selects it, and per
   const style = document.createElement('style'); style.textContent = composerStyles; document.head.appendChild(style);
   try {
     render(control()); await ready(); await chooseOverride();
-    await userEvent.click(screen.getByRole('button', { name: 'Manual model: long-model • low' }));
+    await userEvent.click(await savedManual());
     const auto = screen.getByRole('menuitemradio', { name: 'Auto' }), pill = auto.querySelector('.composer-fan-short')!;
     fireEvent.pointerEnter(auto); expect(pill).toBeVisible();
     await userEvent.keyboard('{End}'); expect(auto).toHaveFocus(); expect(pill).toBeVisible();
     await userEvent.click(pill);
-    expect(screen.queryByRole('menu')).not.toBeInTheDocument(); expect(memory.current?.routeModel).toBeUndefined();
-    await userEvent.click(screen.getByRole('button', { name: 'Auto String routing: Auto' }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument(); await waitFor(() => expect(saved.manual).toBeUndefined());
+    await userEvent.click(await screen.findByRole('button', { name: 'Auto String routing: Auto' }));
     await userEvent.keyboard('{End}'); await userEvent.tab();
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   } finally { style.remove(); }
@@ -242,7 +256,7 @@ it('keeps another item’s expanded label when WebKit clears focus and selects b
   fireEvent.pointerDown(full); act(() => first.blur()); expect(document.body).toHaveFocus();
   // The old focused item's blur must not detach the pointer's click target.
   expect(full).toBeInTheDocument(); fireEvent.click(full);
-  expect(memory.current?.routeModel).toBe('model-2'); expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument(); await waitFor(() => expect(saved.manual).toBe('model-2'));
 });
 
 it.each([0, 1])('keeps the pointed full label when its own item loses focus (item=%s)', async index => {
@@ -255,55 +269,81 @@ it.each([0, 1])('keeps the pointed full label when its own item loses focus (ite
   fireEvent.pointerDown(full); act(() => item.blur());
   expect(document.body).toHaveFocus(); expect(full).toBeInTheDocument();
   fireEvent.click(full);
-  expect(memory.current?.routeModel).toBe(group.models[index].id); expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument(); await waitFor(() => expect(saved.manual).toBe(group.models[index].id));
 });
 
-it.each([false, true])('permanently selects a normal model through the %s online path and clears the override', async online => {
+it.each([false, true])('saves the manual choice and then a normal model through the %s online path', async online => {
   if (online) {
     const scope = { projectRoot: root, agentId: id, sessionId: 'current', epoch: 2 };
     vi.mocked(rpc.localSnapshot).mockResolvedValue({ scope, state: 'ready', model: null, thinkingLevel: null, queued: 0, compacting: false, childPid: 1, error: null });
     vi.mocked(rpc.controlLocalWorkbench).mockImplementation(async (_scope, request) => {
-      saved.model = `${request.provider}/${request.modelId}`; changed?.(); return {} as never;
+      saved.model = `${request.provider}/${request.modelId}`;
+      if ('manual' in request) { if (request.manual) saved.manual = request.manual as string; else delete saved.manual; }
+      changed?.(); return {} as never;
     });
   }
   render(control()); await ready(); await chooseOverride();
+  await waitFor(() => expect(saved.manual).toBe('model-2'));
+  if (online) expect(vi.mocked(rpc.controlLocalWorkbench).mock.calls[0][1]).toEqual({ type: 'set_model', provider: 'kota', modelId: 'auto', manual: 'model-2' });
   await userEvent.click(screen.getByRole('button', { name: 'Local model' }));
   await userEvent.click(screen.getByRole('option', { name: 'Base fixture' }));
   await waitFor(() => expect(saved.model).toBe('fixture/base'));
-  await waitFor(() => expect(memory.current?.routeModel).toBeUndefined());
-  expect(online ? rpc.controlLocalWorkbench : rpc.setOfflineLocalModel).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(screen.queryByRole('button', { name: /model: long-model/ })).not.toBeInTheDocument());
+  expect(online ? rpc.controlLocalWorkbench : rpc.setOfflineLocalModel).toHaveBeenCalledTimes(2);
   expect(online ? rpc.setOfflineLocalModel : rpc.controlLocalWorkbench).not.toHaveBeenCalled();
   expect(magpie.probeMagpie).toHaveBeenCalledTimes(1);
 });
 
-it('leaves the selection intact after a failed permanent change and disables Auto String without Jev', async () => {
+it('without Jev shows Auto Off with the default model, keeps Auto String and the models choosable, and sends the Auto pill to Jev settings', async () => {
   ipc.ready = false;
-  vi.mocked(rpc.setOfflineLocalModel).mockRejectedValue({ code: 'local_model_update_failed' });
+  const link = vi.spyOn(auth, 'requestKotaLocalLink').mockImplementation(() => {});
   render(control());
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Local model' })).toBeEnabled());
+  const small = await screen.findByRole('button', { name: 'Default model: base • high' });
+  expect(small).toBeEnabled(); expect(screen.getByRole('button', { name: 'Local model' })).toHaveTextContent('Auto Off');
+  // The composer has no room for the picker's line; the fan and the dialog say it instead. Tests load no
+  // CSS, so check the line is what composer-model.css hides (`.composer-model-big .local-model-note`).
+  expect(screen.getByText('Set up Jev to use Auto Mode')).toHaveClass('local-model-note');
+  expect(screen.getByText('Set up Jev to use Auto Mode').closest('.composer-model-big')).not.toBeNull();
+  await userEvent.click(small);
+  expect(screen.getByRole('menuitemradio', { name: 'fixture / base • high' })).toHaveAttribute('aria-checked', 'true');
+  const auto = screen.getByRole('menuitemradio', { name: 'Auto needs Jev. Open Jev settings' });
+  expect(auto).toHaveAttribute('aria-disabled', 'true'); expect(auto).toHaveTextContent('Auto needs Jev');
+  await userEvent.click(auto);
+  expect(link).toHaveBeenCalledWith('puppeteer-jev'); expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  expect(rpc.setOfflineLocalModel).not.toHaveBeenCalled();
+  // A chosen model reads as manual and is saved like any other choice.
+  await userEvent.click(small);
+  await userEvent.click(screen.getByRole('menuitemradio', { name: 'magpie / upstream/long-model • low' }));
+  await screen.findByRole('button', { name: 'Manual model: long-model • low' });
+  expect(rpc.setOfflineLocalModel).toHaveBeenCalledWith(root, id, 'kota', 'auto', undefined, 'model-2');
   await userEvent.click(screen.getByRole('button', { name: 'Local model' }));
-  expect(screen.getByRole('option', { name: /Auto String/ })).toBeDisabled();
+  expect(screen.getByRole('option', { name: /Auto String/ })).toBeEnabled();
+  expect(within(screen.getByRole('dialog')).getByText('Set up Jev to use Auto Mode')).toBeVisible();
+});
+
+it('leaves the selection intact after a failed permanent change', async () => {
+  vi.mocked(rpc.setOfflineLocalModel).mockRejectedValue({ code: 'local_model_update_failed' });
+  render(control()); await ready();
+  await userEvent.click(screen.getByRole('button', { name: 'Local model' }));
   await userEvent.click(screen.getByRole('option', { name: 'Base fixture' }));
   await waitFor(() => expect(rpc.setOfflineLocalModel).toHaveBeenCalledTimes(1));
   expect(screen.getByRole('button', { name: 'Local model' })).toHaveTextContent('Auto String');
-  expect(screen.getByRole('button', { name: 'Auto String routing: Auto' })).toBeDisabled();
+  await chooseOverride();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Auto String routing: Auto' })).toBeEnabled());
 });
 
-it('retains the original toolbar tools and snapshots the override only for a direct composer send', async () => {
-  let selected: string | undefined = 'model-2';
+it('retains the original toolbar tools and never puts a model on a send', async () => {
   const onSend = vi.fn<NonNullable<InputBarProps['onSend']>>(async () => {}), whiteboard = vi.fn();
   const props = { value: '', onChange: vi.fn(), onSend, onWhiteboardOpen: whiteboard, targetAgent: id,
-    agentMeta: { [id]: { name: 'Copper', emoji: '', hue: '', role: '' } }, getRouteModel: () => selected };
+    agentMeta: { [id]: { name: 'Copper', emoji: '', hue: '', role: '' } } };
   const view = render(<InputBar {...props} />);
   const tools = screen.getByTestId('ib-whiteboard-tool').parentElement!, original = tools.outerHTML;
   view.rerender(<InputBar {...props} modelControls={<span>Models</span>} />);
   expect(tools.outerHTML).toBe(original); expect(tools.parentElement?.previousElementSibling).toHaveTextContent('Models');
   await userEvent.click(screen.getByTestId('ib-whiteboard-tool')); expect(whiteboard).toHaveBeenCalledTimes(1);
   await userEvent.type(screen.getByTestId('input-field'), 'First'); await userEvent.click(screen.getByTestId('ib-send'));
-  selected = undefined; expect(onSend.mock.calls[0][2]).toMatchObject({ routeModel: 'model-2' });
-  await userEvent.type(screen.getByTestId('input-field'), 'Auto'); await userEvent.click(screen.getByTestId('ib-send'));
-  expect(onSend.mock.calls[1][2]).not.toHaveProperty('routeModel');
-  view.rerender(<InputBar {...props} broadcastMode broadcastRecipientCount={1} />); selected = 'model-1';
+  expect(onSend.mock.calls[0][2]).not.toHaveProperty('routeModel');
+  view.rerender(<InputBar {...props} broadcastMode broadcastRecipientCount={1} />);
   await userEvent.type(screen.getByTestId('input-field'), 'Broadcast'); await userEvent.click(screen.getByTestId('ib-send'));
-  expect(onSend.mock.calls[2][2]).not.toHaveProperty('routeModel');
+  expect(onSend.mock.calls[1][2]).not.toHaveProperty('routeModel');
 });

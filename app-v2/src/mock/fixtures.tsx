@@ -3,7 +3,7 @@
  *  to give M1 a realistic static canvas to render. M4+ replaces this
  *  with live PTY state + Violet's normalized log + Hot Memory file. */
 
-import type { Agent, AgentId, Scene, SeatPosition } from '../types/scene';
+import type { Agent, AgentId, Scene } from '../types/scene';
 import type { Project } from '../types/project';
 import type { WorkingHero } from '../types/agentbar';
 
@@ -40,19 +40,8 @@ export const WORKING_HEROES: readonly WorkingHero[] = [
   { id: 'hero-op', cli: 'opencode', name: 'Op', record: 'opencode/deepseek-v4-flash-free', available: false },
 ];
 
-// Slot order = clockwise walk starting at the left wing, so the agent bar
-// (and ⌘1-⌘8, which bind to slots) reads as one continuous sweep around
-// the table: left wing → top row → right wing → bottom row (right to left).
-export const SEAT_POSITIONS: SeatPosition[] = [
-  { id: 'left-wing',  left: 20,  top: 405, facing: 'up' },
-  { id: 'bob',    left: 200, top: 292, facing: 'up' },
-  { id: 'judy',   left: 485, top: 292, facing: 'up' },
-  { id: 'fen',    left: 770, top: 292, facing: 'up' },
-  { id: 'right-wing', left: 924, top: 405, facing: 'up' },
-  { id: 'ember',  left: 830, top: 520, facing: 'up' },
-  { id: 'violet', left: 485, top: 555, facing: 'up' },
-  { id: 'alice',  left: 140, top: 520, facing: 'up' },
-];
+// Stable slot identities for the mock cast, independent of a room's coordinates.
+export const SEAT_IDS = ['left-wing', 'bob', 'judy', 'fen', 'right-wing', 'ember', 'violet', 'alice'] as const;
 
 const SCENE_CONV: Scene = {
   caption: { title: 'Three voices.', sub: 'Judy · Alice · Bob · live' },

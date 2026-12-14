@@ -307,7 +307,7 @@ fn real_pi_auto_route_facts_reach_only_the_workbench() {
         "keys":{"typesafe":{"key":"fake-jev-key","keyId":"key-1"}}})).unwrap()).unwrap();
     let mut pair = auto_route::fixture_group();
     for model in &mut pair.models { model.provider_id = "kota-fake".into(); model.model_id = "fixture".into(); }
-    let config = f.config_for(1, SESSION, ("kota", "auto"), Some(&pair.launch_json()));
+    let config = f.config_for(1, SESSION, ("kota", "auto"), Some(&auto_route::Route { group: pair, manual: None }.launch_json()));
     let sink = Arc::new(Capture::default());
     let runtime = LocalRuntime::start(config, sink.clone()).unwrap();
     runtime.activate(false).unwrap();

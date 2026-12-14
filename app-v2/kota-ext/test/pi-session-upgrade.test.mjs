@@ -32,7 +32,7 @@ test('Pi 1.3 resumes an actual 1.1 transcript, MCP resources and the persisted A
   jev = await createFakeJev({ steps: [{ serious: .95, casual: .05 }] });
   session = await createTestSession({ baseUrl: provider.baseUrl, extensionPath, persistent: true,
     sessionId: source.sessionId, model: 'kota/auto', ownedLayout: true,
-    extraArgs: [`--kota-auto-route=${JSON.stringify(source.group)}`],
+    extraArgs: [`--kota-auto-route=${JSON.stringify({ group: source.group })}`],
     extraProviders: { typesafe: { baseUrl: jev.baseUrl } } });
   await session.client.close();
   const sessions = join(session.directory, 'sessions');

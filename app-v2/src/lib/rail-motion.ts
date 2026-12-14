@@ -9,6 +9,15 @@ export const railPose = (shown: number) => 1 - shown * 0.0436;
 
 const liftOf = (slot: HTMLElement) => slot.firstElementChild as HTMLElement;
 const shownOf = (slot: HTMLElement) => Number(slot.dataset.shown);
+const buried = (slot: HTMLElement) => slot.classList.contains('is-under');
+/** Cards of one pile share their tens in `order` (position * 10 + rank, see RailCards.tsx). */
+const pileOf = (slot: HTMLElement) => Math.floor(Number(slot.style.order) / 10);
+/** The cut rail-cards.css puts on a buried card, and no cut at all. */
+const EDGE_ONLY = 'inset(calc(100% - 36px) -16px -16px -16px)';
+const WHOLE = 'inset(-16px -16px -16px -16px)';
+
+/** Where each card was, whether it lay under another one, and how far it reached above its pile's top line. */
+export type RailSnapshot = ReadonlyMap<string, { rect: DOMRect; buried: boolean; rise: number }>;
 
 export interface RailPlayOptions {
   /** Cards kept above their neighbours while they travel. */
@@ -28,8 +37,19 @@ export class RailMotion {
 
   constructor(private readonly slots: () => HTMLElement[]) {}
 
-  snapshot(): Map<string, DOMRect> {
-    return new Map(this.slots().map((slot) => [slot.dataset.card!, liftOf(slot).getBoundingClientRect()]));
+  snapshot(): RailSnapshot {
+    const rise = this.rise();
+    return new Map(this.slots().map((slot) => {
+      const rect = liftOf(slot).getBoundingClientRect();
+      return [slot.dataset.card!, { rect, buried: buried(slot), rise: rise(slot, rect) }];
+    }));
+  }
+
+  /** How far a card's top is above the top line of its pile, where the pile's top card starts. */
+  private rise(): (slot: HTMLElement, rect: DOMRect) => number {
+    const lines = new Map<number, number>();
+    for (const slot of this.slots()) if (!buried(slot)) lines.set(pileOf(slot), slot.getBoundingClientRect().top);
+    return (slot, rect) => Math.max(0, (lines.get(pileOf(slot)) ?? rect.top) - rect.top);
   }
 
   stop(): void {
@@ -38,17 +58,24 @@ export class RailMotion {
     for (const slot of this.marked) {
       slot.removeAttribute('data-moving');
       slot.removeAttribute('data-through');
+      slot.removeAttribute('data-opening');
     }
     this.marked = [];
   }
 
-  play(before: ReadonlyMap<string, DOMRect>, { front = [], sink, through, skip = [], duration = SHIFT_MS }: RailPlayOptions = {}): void {
+  play(before: RailSnapshot, { front = [], sink, through, skip = [], duration = SHIFT_MS }: RailPlayOptions = {}): void {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const rise = this.rise();
     for (const slot of this.slots()) {
       const id = slot.dataset.card!;
-      const from = before.get(id);
-      if (!from || skip.includes(id)) continue;
+      const was = before.get(id);
+      if (!was || skip.includes(id)) continue;
+      const from = was.rect;
       const lift = liftOf(slot);
+      // A card that goes under or comes out from under is cut, while it moves, only where it reaches above its pile's top line;
+      // the rest of it is behind the card on top or in plain sight. Once it lands the stylesheet takes over.
+      const goesUnder = buried(slot) && !was.buried;
+      const comesUp = !buried(slot) && was.buried;
       const to = lift.getBoundingClientRect();
       const still = (['left', 'top', 'width', 'height'] as const).every((side) => Math.abs(to[side] - from[side]) < 0.5);
       if (still && id !== sink) continue;
@@ -78,11 +105,29 @@ export class RailMotion {
         ], { duration });
         const under = 6 - shown;
         this.run(slot, [{ zIndex: 45, offset: 0 }, { zIndex: 45, offset: 0.44 }, { zIndex: under, offset: 0.44 }, { zIndex: under, offset: 1 }], { duration });
+        this.run(lift, [{ clipPath: WHOLE, offset: 0 }, { clipPath: WHOLE, offset: 0.44 }, { clipPath: EDGE_ONLY, offset: 0.44 }, { clipPath: EDGE_ONLY, offset: 1 }], { duration });
         continue;
       }
 
       const inFront = front.includes(id);
       this.run(lift, [{ transform: at(from), ...seen }, { transform: rest, ...seen }], { duration, easing: inFront ? EASE_SETTLE : EASE_OUT });
+      const reach = { from: was.rise, to: rise(slot, to) };
+      if ((goesUnder || comesUp) && Math.max(reach.from, reach.to) > 0.5) {
+        // Same easing as the move, so the cut follows the card: its visible top stays on the line. The cut is in the card's own
+        // pixels, so it is divided by the scale of that moment.
+        const scaleFrom = from.width / box.width;
+        this.run(lift, [0, 0.25, 0.5, 0.75, 1].map((offset) => {
+          const above = reach.from * (1 - offset) + reach.to * offset;
+          return { clipPath: `inset(${(above / (scaleFrom + (pose - scaleFrom) * offset)).toFixed(2)}px -16px -16px -16px)`, offset };
+        }), { duration, easing: inFront ? EASE_SETTLE : EASE_OUT });
+        // Its knobs sit across the line it is cut at: they wait, still clickable, until it lands.
+        if (comesUp) {
+          slot.setAttribute('data-opening', '');
+          this.marked.push(slot);
+        }
+      } else if (goesUnder) {
+        this.run(lift, [{ clipPath: WHOLE }, { clipPath: WHOLE }], { duration });
+      }
       if (inFront) {
         this.run(slot, [{ zIndex: 44 - shown }, { zIndex: 44 - shown }], { duration });
         slot.setAttribute('data-moving', '');

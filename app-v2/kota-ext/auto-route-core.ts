@@ -112,11 +112,10 @@ export function routingHistory(branch: readonly Record<string, unknown>[]) {
   const inputs = branch.slice(after + 1).flatMap(entry => {
     if (entry.type === 'custom_message' && (CUSTOM_TYPES as readonly unknown[]).includes(entry.customType)
       && isObject(entry.details) && typeof entry.details.kotaId === 'string') {
-      const routeModel = typeof entry.details.routeModel === 'string' ? entry.details.routeModel : undefined;
-      return [{ id: `kota:${entry.details.kotaId}`, text: messageText({ role: 'user', content: entry.content }), routeModel }];
+      return [{ id: `kota:${entry.details.kotaId}`, text: messageText({ role: 'user', content: entry.content }) }];
     }
     if (entry.type === 'message' && isObject(entry.message) && entry.message.role === 'user' && typeof entry.id === 'string') {
-      return [{ id: `pi:${entry.id}`, text: messageText(entry.message as Message), routeModel: undefined }];
+      return [{ id: `pi:${entry.id}`, text: messageText(entry.message as Message) }];
     }
     return [];
   });
@@ -183,16 +182,34 @@ export function parseGroup(raw: unknown): Group | undefined {
   if (!models.some(m => m.id === value.defaultModel)) return undefined;
   return { models, defaultModel: value.defaultModel as string, threshold: value.threshold };
 }
+/** The group and, beside it, the card every input uses while Auto is off. Rejected whole. */
+export interface Route { group: Group; manual?: string }
+export function parseRoute(raw: unknown): Route | undefined {
+  let value: unknown = raw;
+  if (typeof raw === 'string') { try { value = JSON.parse(raw); } catch { return undefined; } }
+  if (!isObject(value) || !Object.hasOwn(value, 'group') || Object.keys(value).some(key => key !== 'group' && key !== 'manual')) return undefined;
+  const group = parseGroup(value.group);
+  if (!group) return undefined;
+  if (!Object.hasOwn(value, 'manual')) return { group };
+  if (typeof value.manual !== 'string' || !group.models.some(m => m.id === value.manual)) return undefined;
+  return { group, manual: value.manual };
+}
 export interface JevCredential { provider: JevProvider; key: string; keyId: string }
-export function readJevCredential(root: string): JevCredential | undefined {
+export type JevState = { status: 'none' } | { status: 'rejected' } | { status: 'verified'; credential: JevCredential };
+/** The selected channel, read as Rust `jev::status` reads it: no store or no key is `none`; a
+ * damaged store or an owned file that is not a regular file throws. */
+export function readJevState(root: string): JevState {
   const value = readJson(join(root, 'jev', 'keys.json'));
-  if (!isObject(value) || value.schema !== 1 || !(JEV_PROVIDERS as readonly unknown[]).includes(value.provider)) return undefined;
+  if (value === undefined) return { status: 'none' };
+  if (!isObject(value) || value.schema !== 1 || !(JEV_PROVIDERS as readonly unknown[]).includes(value.provider) || !isObject(value.keys)
+    || Object.entries(value.keys).some(([id, entry]) => !(JEV_PROVIDERS as readonly unknown[]).includes(id) || !isObject(entry)
+      || typeof entry.key !== 'string' || !entry.key || typeof entry.keyId !== 'string' || !entry.keyId)) throw new Error('invalid Jev store');
   const provider = value.provider as JevProvider;
-  const entry = isObject(value.keys) ? value.keys[provider] : undefined;
-  if (!isObject(entry) || typeof entry.key !== 'string' || !entry.key || typeof entry.keyId !== 'string') return undefined;
+  const entry = value.keys[provider] as { key: string; keyId: string } | undefined;
+  if (!entry) return { status: 'none' };
   const rejected = readJson(join(root, 'jev', `rejected-${provider}.json`));
-  if (isObject(rejected) && rejected.keyId === entry.keyId) return undefined;
-  return { provider, key: entry.key, keyId: entry.keyId };
+  if (isObject(rejected) && rejected.keyId === entry.keyId) return { status: 'rejected' };
+  return { status: 'verified', credential: { provider, key: entry.key, keyId: entry.keyId } };
 }
 export function markJevRejected(root: string, credential: JevCredential) {
   writeJsonAtomic(join(root, 'jev', `rejected-${credential.provider}.json`), { schema: 1, keyId: credential.keyId });

@@ -2,17 +2,12 @@ import type { LocalStartupOptions } from './lib/local-startup';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TopBar } from './chrome/TopBar';
 import { Stage } from './chrome/Stage';
-import {
-  DESK_SWATCHES,
-  ROOM_SWATCHES,
-  type DeskTheme,
-  type RoomTheme,
-} from './chrome/ColorPicker';
+import { DEFAULT_ROOM_VIEW, getRoom, type RoomTheme, type RoomView } from './lib/room-layout';
 import { RightColumn, type DreamProjectTarget } from './chrome/RightColumn';
 import type { ComposerAttachment, InputBarHandle } from './chrome/InputBar';
 import { RoomComposer } from './chrome/RoomComposer';
-import { ComposerModelControl, type ComposerModelMemory } from './chrome/ComposerModelControl';
-import type { Centerpiece } from './chrome/Hearth';
+import { ComposerModelControl } from './chrome/ComposerModelControl';
+import { Hearth, isCenterpiece, type Centerpiece } from './chrome/Hearth';
 import { HotMemoryPopup } from './popups/HotMemoryPopup';
 import { RowPopup } from './popups/RowPopup';
 import { FileTree } from './chrome/FileTree';
@@ -46,7 +41,6 @@ import {
 } from './chrome/TavernModal';
 import { GithubSignInDialog } from './chrome/GithubSignInDialog';
 import { ProjectSetupModal } from './chrome/ProjectSetupModal';
-import { Hearth } from './chrome/Hearth';
 import {
   useAgentRuntime,
   type AgentRuntimeExitContext,
@@ -131,7 +125,7 @@ import {
   type WorkspaceProject,
 } from './pty-client';
 import type { SceneKey } from './mock/fixtures';
-import { AGENTS, DEFAULT_PROJECT_ID, SEAT_POSITIONS } from './mock/fixtures';
+import { AGENTS, DEFAULT_PROJECT_ID } from './mock/fixtures';
 import type { Agent, AgentId, LogRow } from './types/scene';
 import type { Project, ProjectId } from './types/project';
 import type { WorkingHero } from './types/agentbar';
@@ -206,10 +200,13 @@ type ConfirmDialogState = {
 } | null;
 
 const LS_CENTER = 'kota-v2.centerpiece';
-const LS_ROOM   = 'kota-v2.room-color';
-const LS_DESK   = 'kota-v2.desk-color';
 const LS_ROOM_THEME = 'kota-v2.room-theme';
-const LS_DESK_THEME = 'kota-v2.desk-theme';
+const LS_ROOM_VIEW = {
+  camera: 'kota-v2.room-camera',
+  card: 'kota-v2.room-card',
+  panX: 'kota-v2.room-pan-x',
+  panY: 'kota-v2.room-pan-y',
+} as const;
 const LS_PROJECT_APPEARANCE = 'kota-v2.project-appearance';
 const LS_DEV_PROJECT_ROOT = 'kota-v2.dev.project-root';
 const LS_VIOLET_UNREAD = 'kota-v2.violet-unread.v1';
@@ -232,12 +229,7 @@ const LS_WORKSPACE_TAB_ORDER = 'kota-v2.workspace-tab-order.v1';
 const BROWSER_DEV_PROJECT_ROOT = '/tmp/kota-dev';
 
 const DEFAULT_CENTER: Centerpiece = 'fire';
-const DEFAULT_ROOM = '#2C2720';
-const DEFAULT_DESK = '#2A2119';
-const DEFAULT_ROOM_THEME: RoomTheme = 'classic';
-const DEFAULT_DESK_THEME: DeskTheme = 'warm';
-
-const DEFAULT_TABLE_SLOTS: (AgentId | null)[] = SEAT_POSITIONS.slice(0, MAX_AGENT_SLOTS).map(() => null);
+const DEFAULT_TABLE_SLOTS: (AgentId | null)[] = Array(MAX_AGENT_SLOTS).fill(null);
 const DEFAULT_OFF_TABLE_AGENTS: AgentId[] = [];
 
 const ROMAN_SUFFIXES: Record<number, string> = {
@@ -527,6 +519,7 @@ function projectAgentDetailToWorkingHero(detail: ProjectAgentDetail): WorkingHer
     templateId: detail.sourceHeroId || detail.agentId,
     cli: detail.cli,
     name: detail.displayName,
+    nameFields: detail.nameFields,
     record: detail.effort ? `${detail.model} / ${detail.effort}` : detail.model,
     avatarId: detail.avatarId,
     avatarClass: avatarClassForId(detail.avatarId, detail.provider || detail.cli),
@@ -981,12 +974,7 @@ function lmSelectedWorkspaceAgentIds(
   return Array.from(ids).sort();
 }
 
-type AppearanceStorageKey =
-  | typeof LS_CENTER
-  | typeof LS_ROOM
-  | typeof LS_DESK
-  | typeof LS_ROOM_THEME
-  | typeof LS_DESK_THEME;
+type AppearanceStorageKey = typeof LS_CENTER | typeof LS_ROOM_THEME | typeof LS_ROOM_VIEW[keyof RoomView];
 
 function projectAppearanceStorageKey(projectId: ProjectId, key: AppearanceStorageKey): string {
   return `${LS_PROJECT_APPEARANCE}.${encodeURIComponent(projectId)}.${key}`;
@@ -1012,72 +1000,24 @@ function loadProjectStorageValue(projectId: ProjectId, key: AppearanceStorageKey
   return loadStorageValue(projectAppearanceStorageKey(projectId, key)) ?? loadStorageValue(key);
 }
 
-function loadCenterpiece(projectId?: ProjectId): Centerpiece {
-  try {
-    const raw = projectId ? loadProjectStorageValue(projectId, LS_CENTER) : loadStorageValue(LS_CENTER);
-    if (raw === 'fire' || raw === 'magic' || raw === 'flora') return raw;
-    return DEFAULT_CENTER;
-  } catch {
-    return DEFAULT_CENTER;
-  }
+function loadCenterpiece(projectId: ProjectId): Centerpiece {
+  const value = loadProjectStorageValue(projectId, LS_CENTER);
+  return isCenterpiece(value) ? value : DEFAULT_CENTER;
 }
 
-function loadColor(
-  key: string,
-  fallback: string,
-  allowed?: ReadonlyArray<{ color: string }>,
-  projectId?: ProjectId,
-): string {
-  try {
-    const raw = projectId
-      ? loadProjectStorageValue(projectId, key as AppearanceStorageKey)
-      : loadStorageValue(key);
-    // Only accept plain hex strings — defensive against tampering.
-    if (!raw || !/^#[0-9A-Fa-f]{3,8}$/.test(raw)) return fallback;
-    return !allowed || allowed.some((item) => item.color.toLowerCase() === raw.toLowerCase())
-      ? raw
-      : fallback;
-  } catch {
-    return fallback;
-  }
+function loadRoomTheme(projectId: ProjectId): RoomTheme {
+  return getRoom(loadProjectStorageValue(projectId, LS_ROOM_THEME)).id;
 }
 
-function loadRoomTheme(projectId?: ProjectId): RoomTheme {
-  try {
-    const raw = projectId
-      ? loadProjectStorageValue(projectId, LS_ROOM_THEME)
-      : loadStorageValue(LS_ROOM_THEME);
-    return raw === 'classic' ||
-      raw === 'study' ||
-      raw === 'workshop' ||
-      raw === 'observatory' ||
-      raw === 'dark' ||
-      raw === 'light'
-      ? raw
-      : DEFAULT_ROOM_THEME;
-  } catch {
-    return DEFAULT_ROOM_THEME;
+function loadRoomView(projectId: ProjectId): RoomView {
+  function read(key: keyof RoomView) {
+    const initial = DEFAULT_ROOM_VIEW[key];
+    const value = Number(loadStorageValue(projectAppearanceStorageKey(projectId, LS_ROOM_VIEW[key])) ?? initial);
+    if ((key === 'camera' || key === 'card') && !Number.isInteger(value)) return initial;
+    const min = key === 'camera' ? -200 : key === 'card' ? 0 : -100;
+    return value >= min && value <= 100 ? value : initial;
   }
-}
-
-function loadDeskTheme(projectId?: ProjectId): DeskTheme {
-  try {
-    const raw = projectId
-      ? loadProjectStorageValue(projectId, LS_DESK_THEME)
-      : loadStorageValue(LS_DESK_THEME);
-    return raw === 'warm' ||
-      raw === 'walnut' ||
-      raw === 'ember' ||
-      raw === 'terminal' ||
-      raw === 'star' ||
-      raw === 'parchment' ||
-      raw === 'dark' ||
-      raw === 'light'
-      ? raw
-      : DEFAULT_DESK_THEME;
-  } catch {
-    return DEFAULT_DESK_THEME;
-  }
+  return { camera: read('camera'), card: read('card'), panX: read('panX'), panY: read('panY') };
 }
 
 /** Root — routing target + popup orchestration.
@@ -1096,7 +1036,6 @@ export function App() {
   }, []);
 
   const [composerTarget, setComposerTarget] = useState<AgentId | null>(null);
-  const composerModels = useRef<ComposerModelMemory>({ choices: new Map(), current: null });
   const [composerBroadcast, setComposerBroadcast] = useState(false);
   const [broadcastPopupOpen, setBroadcastPopupOpen] = useState(false);
   const [broadcastRecipients, setBroadcastRecipients] = useState<Set<AgentId>>(() => new Set());
@@ -1210,14 +1149,17 @@ export function App() {
   const [agentHydrationProgress, setAgentHydrationProgress] = useState<AgentHydrationProgress | null>(null);
   const [appearanceProjectId, setAppearanceProjectId] = useState<ProjectId>(DEFAULT_PROJECT_ID);
   const [centerpiece, setCenterpiece] = useState<Centerpiece>(() => loadCenterpiece(DEFAULT_PROJECT_ID));
-  const [roomColor, setRoomColor] = useState<string>(() =>
-    loadColor(LS_ROOM, DEFAULT_ROOM, ROOM_SWATCHES, DEFAULT_PROJECT_ID),
-  );
-  const [deskColor, setDeskColor] = useState<string>(() =>
-    loadColor(LS_DESK, DEFAULT_DESK, DESK_SWATCHES, DEFAULT_PROJECT_ID),
-  );
   const [roomTheme, setRoomTheme] = useState<RoomTheme>(() => loadRoomTheme(DEFAULT_PROJECT_ID));
-  const [deskTheme, setDeskTheme] = useState<DeskTheme>(() => loadDeskTheme(DEFAULT_PROJECT_ID));
+  const [roomView, setRoomView] = useState(() => loadRoomView(DEFAULT_PROJECT_ID));
+
+  function saveRoomView(next: RoomView) {
+    for (const key of Object.keys(LS_ROOM_VIEW) as (keyof RoomView)[]) {
+      if (next[key] !== roomView[key]) {
+        setStorageValue(projectAppearanceStorageKey(activeProjectId, LS_ROOM_VIEW[key]), String(next[key]));
+      }
+    }
+    setRoomView(next);
+  }
 
   const unsupportedAgentProviders = useMemo(() => {
     const providers = new Map<AgentId, string>();
@@ -1307,6 +1249,7 @@ export function App() {
       next[instance.id] = {
         ...base,
         name: instance.name,
+        nameFields: instance.nameFields,
         provider: next[instance.id]?.provider || instance.cli,
         captain: false,
         avatarId: instance.avatarId,
@@ -1724,10 +1667,8 @@ export function App() {
   useEffect(() => {
     setAppearanceProjectId(activeProjectId);
     setCenterpiece(loadCenterpiece(activeProjectId));
-    setRoomColor(loadColor(LS_ROOM, DEFAULT_ROOM, ROOM_SWATCHES, activeProjectId));
-    setDeskColor(loadColor(LS_DESK, DEFAULT_DESK, DESK_SWATCHES, activeProjectId));
     setRoomTheme(loadRoomTheme(activeProjectId));
-    setDeskTheme(loadDeskTheme(activeProjectId));
+    setRoomView(loadRoomView(activeProjectId));
   }, [activeProjectId]);
   useEffect(() => {
     if (appearanceProjectId !== activeProjectId) return;
@@ -1735,20 +1676,8 @@ export function App() {
   }, [activeProjectId, appearanceProjectId, centerpiece]);
   useEffect(() => {
     if (appearanceProjectId !== activeProjectId) return;
-    setStorageValue(projectAppearanceStorageKey(activeProjectId, LS_ROOM), roomColor);
-  }, [activeProjectId, appearanceProjectId, roomColor]);
-  useEffect(() => {
-    if (appearanceProjectId !== activeProjectId) return;
-    setStorageValue(projectAppearanceStorageKey(activeProjectId, LS_DESK), deskColor);
-  }, [activeProjectId, appearanceProjectId, deskColor]);
-  useEffect(() => {
-    if (appearanceProjectId !== activeProjectId) return;
     setStorageValue(projectAppearanceStorageKey(activeProjectId, LS_ROOM_THEME), roomTheme);
   }, [activeProjectId, appearanceProjectId, roomTheme]);
-  useEffect(() => {
-    if (appearanceProjectId !== activeProjectId) return;
-    setStorageValue(projectAppearanceStorageKey(activeProjectId, LS_DESK_THEME), deskTheme);
-  }, [activeProjectId, appearanceProjectId, deskTheme]);
   useEffect(() => {
     agentRecordsRef.current = agentRecords;
   }, [agentRecords]);
@@ -3673,6 +3602,7 @@ export function App() {
       id: agentId,
       templateId: source ? undefined : templateId,
       name: displayName,
+      nameFields,
     };
     const ok = await handleRecruitTest(
       agentId,
@@ -4385,7 +4315,6 @@ export function App() {
         recipientIds?: AgentId[];
         dance?: DanceComposerDraft;
         danceRetry?: DanceDelivery;
-        routeModel?: string;
         eligibilityText?: string;
         onAccepted?: () => void;
       },
@@ -4552,7 +4481,6 @@ export function App() {
         recipients.map(async (id) => {
           await submitPromptToAgent(id, preparedPayloads.get(id) ?? payload, sent && localRecipients.has(id) ? {
             projectRoot: violetProjectRoot ?? '', messageId: sent.id, createdAt: sent.timestamp, private: !!sent.privacy,
-            ...(!danceDelivery && !options?.broadcast && id === target && options?.routeModel ? { routeModel: options.routeModel } : {}),
           } : undefined, soulInput);
           return id;
         }),
@@ -4734,15 +4662,11 @@ export function App() {
                     onAgentContextMenu={openAgentContextMenu}
                     onCommendAgent={handleCommendAgent}
                     centerpiece={centerpiece}
-                    roomColor={roomColor}
-                    deskColor={deskColor}
                     roomTheme={roomTheme}
-                    deskTheme={deskTheme}
+                    roomView={roomView}
+                    onChangeRoomView={saveRoomView}
                     onChangeCenter={setCenterpiece}
-                    onChangeRoom={setRoomColor}
-                    onChangeDesk={setDeskColor}
                     onChangeRoomTheme={setRoomTheme}
-                    onChangeDeskTheme={setDeskTheme}
                     workingHeroes={workingHeroes}
                     agentRecords={agentRecords}
                     onIncarnateHero={handleIncarnateHero}
@@ -4795,11 +4719,7 @@ export function App() {
                         onMaterializeAttachments={handleMaterializeComposerAttachments}
                         modelControls={!danceEnabled && targetAgent && violetProjectRoot && isLocalAgent(targetAgent) ?
                           <ComposerModelControl key={`${violetProjectRoot}:${targetAgent}`} projectRoot={violetProjectRoot}
-                            agentId={targetAgent} name={agentMeta[targetAgent]?.name ?? targetAgent} memory={composerModels.current} /> : null}
-                        getRouteModel={() => {
-                          const current = composerModels.current.current;
-                          return current?.projectRoot === violetProjectRoot && current.agentId === targetAgent ? current.routeModel : undefined;
-                        }}
+                            agentId={targetAgent} name={agentMeta[targetAgent]?.name ?? targetAgent} /> : null}
                         onWhiteboardOpen={toggleWhiteboard}
                         onFocus={() => setTerminalFocusedAgent(null)}
                       />

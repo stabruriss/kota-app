@@ -2368,7 +2368,7 @@ fn locate_claude_source_in(
 fn claude_project_dir(home: &Path, cwd: &Path) -> PathBuf {
     home.join(".claude")
         .join("projects")
-        .join(claude_project_dir_name(cwd))
+        .join(crate::claude_project_dir_name(cwd))
 }
 
 fn locate_claude_hook_source(
@@ -10540,16 +10540,6 @@ fn normalize_shell(raw: &str) -> String {
         other => other,
     }
     .to_string()
-}
-
-fn claude_project_dir_name(cwd: &Path) -> String {
-    cwd.to_string_lossy()
-        .chars()
-        .map(|ch| match ch {
-            '/' | '\\' | '.' => '-',
-            other => other,
-        })
-        .collect()
 }
 
 fn paths_same(left: &Path, right: &Path) -> bool {

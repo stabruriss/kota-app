@@ -688,16 +688,6 @@ fn wait_for_native_session_change(marker: &NativeSessionMarker, timeout: Duratio
     }
 }
 
-fn claude_project_dir_name(cwd: &Path) -> String {
-    cwd.to_string_lossy()
-        .chars()
-        .map(|ch| match ch {
-            '/' | '\\' | '.' => '-',
-            other => other,
-        })
-        .collect()
-}
-
 fn pi_project_dir_name(cwd: &Path) -> String {
     let normalized = cwd.to_string_lossy();
     let trimmed = normalized.trim_start_matches(['/', '\\']);
@@ -1954,7 +1944,7 @@ impl AgentTerminalPty {
                     .home
                     .join(".claude")
                     .join("projects")
-                    .join(claude_project_dir_name(&self.inner.cwd));
+                    .join(crate::claude_project_dir_name(&self.inner.cwd));
                 if let Some(session_id) = self.inner.session_id.as_deref() {
                     let project_path = project_dir.join(format!("{session_id}.jsonl"));
                     let transcript_path = self

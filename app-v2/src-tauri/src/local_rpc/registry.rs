@@ -88,7 +88,7 @@ impl AgentRegistry {
             let resolved = match (&requested, &selection.auto_route) {
                 (Some(_), Some(pair)) if local_rpc::auto_route::is_auto(&selection.model) => {
                     query.stage("credential_status")?;
-                    local_rpc::auto_route::choose(&backend.owned, pair, saved.auto_route.as_ref(),
+                    local_rpc::auto_route::choose(pair, saved.auto_route.as_ref(),
                         |model, thinking| local_rpc::models::resolve_model_observed(&backend, model, thinking, &query.renewed()))?
                 },
                 _ => local_rpc::models::resolve_selection(&backend, &selection.model, &selection.thinking_level,
@@ -96,12 +96,15 @@ impl AgentRegistry {
             };
             let query = query.renewed();
             attempt.selection(Selection { model:selection.model, thinking_level:resolved.thinking_level.clone(), auto_route:resolved.auto_route.clone() });
+            let (manual, settled) = resolved.auto_route.as_ref()
+                .map_or((None, None), |group| local_rpc::auto_route::settle_manual(group, None, saved.manual.as_ref()));
             if requested.is_some() {
                 query.stage("configuration_save")?;
                 let _serial = startup::lock(&replacement.serial, &query, "configuration_save")?;
                 if replacement.epoch.load(Ordering::SeqCst) != epoch { return Err(LocalError::new("startup_superseded").into()); }
                 let _guard = startup::lock(&metadata, &query, "configuration_save")?;
-                attempt.save(|| saved.save(&resolved.model_arg, &resolved.thinking_level, resolved.auto_route.as_ref()).map(|_| ()))?;
+                attempt.save(|| saved.save(&resolved.model_arg, &resolved.thinking_level, resolved.auto_route.as_ref(),
+                    settled.as_ref().map(Option::as_ref)).map(|_| ()))?;
             }
             query.stage("launch_configuration")?;
             let mut req = request;
@@ -120,7 +123,7 @@ impl AgentRegistry {
                 ensure_expected_cli(req.cli, Some(AgentCli::KotaLocal))?;
                 (launch, lease_path, foreign, previous)
             };
-            let prepared = startup::Prepared { attempt:attempt.clone(), model:resolved, backend };
+            let prepared = startup::Prepared { attempt:attempt.clone(), model:resolved, backend, manual };
             self.spawn_local_prepared(app, req, launch, lease_path, foreign, previous, epoch, &prepared)
         })();
         // The existing takeover confirmation is a user decision, not a failure.
@@ -239,8 +242,9 @@ impl AgentRegistry {
         local_rpc::launch::storage_directory(&storage)?;
         local_rpc::launch::storage_directory(&sessions)?;
         let mut command = Command::new(&backend.bundled.executable);
-        // The gated pair reaches Pi as one JSON argv element.
-        let route = selected.auto_route.as_ref().filter(|_| local_rpc::auto_route::is_auto(&model)).map(local_rpc::auto_route::Group::launch_json);
+        // The gated group and the manual choice beside it reach Pi as one JSON argv element.
+        let route = selected.auto_route.as_ref().filter(|_| local_rpc::auto_route::is_auto(&model))
+            .map(|group| local_rpc::auto_route::Route { group:group.clone(), manual:prepared.manual.clone() }.launch_json());
         command.current_dir(&req.cwd).args(local_rpc::launch::arguments(Path::new(&req.cwd), extension,
             &sessions, &session, Some(&selected.model_arg), Some(&selected.thinking_level), route.as_deref()));
         local_environment(&mut command, &req, &home);
@@ -451,15 +455,20 @@ impl AgentRegistry {
             model_id: request["modelId"].as_str().ok_or_else(|| LocalError::new("model_not_found"))?.into(),
         };
         let resolved = if local_rpc::auto_route::is_auto(&model) {
-            local_rpc::auto_route::choose(&backend.owned, &requested_pair(request)?, saved.auto_route.as_ref(),
+            local_rpc::auto_route::choose(&requested_pair(request, saved.auto_route.as_ref())?, saved.auto_route.as_ref(),
                 |model, thinking| local_rpc::models::resolve_model(backend, model, thinking))?
         } else { local_rpc::models::resolve_model(backend, &model, &saved.thinking)? };
+        let (manual, settled) = match &resolved.auto_route {
+            Some(group) => local_rpc::auto_route::settle_manual(group, local_rpc::auto_route::requested_manual(request, group)?, saved.manual.as_ref()),
+            None => (None, None),
+        };
         let _serial = replacement.serial.lock().unwrap();
         let _guard = lock.lock().unwrap();
         if replacement.epoch.load(Ordering::SeqCst) != epoch || self.running_cli(agent).is_some() { return Err(LocalError::new("local_config_changed").into()); }
-        let revision = saved.save(&resolved.model_arg, &resolved.thinking_level, resolved.auto_route.as_ref())?;
+        let revision = saved.save(&resolved.model_arg, &resolved.thinking_level, resolved.auto_route.as_ref(), settled.as_ref().map(Option::as_ref))?;
         let mut result = json!({"provider":resolved.provider_id,"modelId":resolved.model_id,"thinkingLevel":resolved.thinking_level,"shellRevision":revision});
         if let Some(pair) = &resolved.auto_route { result["autoRoute"] = json!(pair); }
+        if let Some(manual) = manual { result["manual"] = json!(manual); }
         Ok(result)
     }
 
@@ -693,7 +702,7 @@ for line in sys.stdin:
     }
 
     #[test]
-    fn an_offline_auto_route_pair_is_confirmed_gated_and_saved() {
+    fn an_offline_auto_route_pair_is_confirmed_and_saved_without_jev_and_keeps_a_manual_choice() {
         let f = local_rpc::auth_fixture::Fixture::new(json!({}));
         f.store(json!({"fable":{"type":"api_key","key":"fake-owned"}}));
         let cwd = f.backend.owned.agent.join("fixture-workspace"); fs::create_dir(&cwd).unwrap();
@@ -706,12 +715,13 @@ for line in sys.stdin:
         let pair = serde_json::to_value(&group).unwrap();
         for (body, expected) in [(request(json!({"models":[],"defaultModel":"model-1","threshold":0.85})), "auto_route_models_required"),
             (json!({"type":"set_model","provider":"kota","modelId":"auto"}), "auto_route_models_required"),
-            (request(pair.clone()), "jev_key_required")] {
+            // A manual choice alone needs a saved group to choose from.
+            (json!({"type":"set_model","provider":"kota","modelId":"auto","manual":"model-2"}), "auto_route_models_required")] {
             assert_eq!(code(registry.configure_offline_model(&f.backend, "agent-auto", &cwd, &body).unwrap_err()), expected);
         }
         assert_eq!(fs::read(cwd.join("SHELL.yaml")).unwrap(), before);
-        local_rpc::jev::save_key_with(&f.backend, "r", "openrouter", "fixture-jev-key", |_, _, _, _| Ok("verified")).unwrap();
         assert_eq!(f.requests("resolve"), 0, "a refused selection never costs a Pi query");
+        // No Jev key exists in this fixture: Auto String saves anyway.
         let result = registry.configure_offline_model(&f.backend, "agent-auto", &cwd, &request(pair.clone())).unwrap();
         assert_eq!(result, json!({"provider":"kota","modelId":"auto","thinkingLevel":"off","autoRoute":pair,"shellRevision":crate::puppeteer_setup::revision(Some(&fs::read(cwd.join("SHELL.yaml")).unwrap()))}));
         assert_eq!(f.requests("resolve"), 2, "Pi confirms each new physical configuration once");
@@ -722,10 +732,28 @@ for line in sys.stdin:
         // Saving the same pair again needs no Pi query; switching to a concrete model keeps it.
         registry.configure_offline_model(&f.backend, "agent-auto", &cwd, &request(pair.clone())).unwrap();
         assert_eq!(f.requests("resolve"), 2);
+        // A manual choice alone keeps the saved group, is stored by model and effort, and comes back as its card.
+        let chosen = registry.configure_offline_model(&f.backend, "agent-auto", &cwd,
+            &json!({"type":"set_model","provider":"kota","modelId":"auto","manual":"model-2"})).unwrap();
+        assert_eq!((chosen["autoRoute"].clone(), chosen["manual"].clone()), (pair.clone(), json!("model-2")));
+        assert_eq!(f.requests("resolve"), 2);
+        let yaml: serde_yaml::Value = serde_yaml::from_str(&fs::read_to_string(cwd.join("SHELL.yaml")).unwrap()).unwrap();
+        assert_eq!((yaml["auto-route-manual"]["model"].as_str(), yaml["auto-route-manual"]["effort"].as_str()), (Some("fable/plain"), Some("off")));
+        assert_eq!(local_rpc::configuration::SavedModel::read(&cwd).unwrap().manual_id().as_deref(), Some("model-2"));
+        // A group edit keeps it with its model; a concrete model keeps both; Auto clears it.
+        let mut swapped = group.clone(); swapped.models.reverse();
+        for (i, m) in swapped.models.iter_mut().enumerate() { m.id = format!("model-{}", i + 1); }
+        let edited = registry.configure_offline_model(&f.backend, "agent-auto", &cwd, &request(serde_json::to_value(&swapped).unwrap())).unwrap();
+        assert_eq!(edited["manual"], "model-1");
         registry.configure_offline_model(&f.backend, "agent-auto", &cwd, &json!({"type":"set_model","provider":"fable","modelId":"plain"})).unwrap();
         let concrete = local_rpc::configuration::SavedModel::read(&cwd).unwrap();
         assert_eq!(concrete.model.as_deref(), Some("fable/plain"));
-        assert_eq!(serde_json::to_value(concrete.auto_route.unwrap()).unwrap(), pair);
+        assert_eq!(concrete.auto_route.as_ref(), Some(&swapped));
+        assert_eq!(concrete.manual_id().as_deref(), Some("model-1"));
+        let auto = registry.configure_offline_model(&f.backend, "agent-auto", &cwd,
+            &json!({"type":"set_model","provider":"kota","modelId":"auto","manual":null})).unwrap();
+        assert!(auto.get("manual").is_none());
+        assert!(!fs::read_to_string(cwd.join("SHELL.yaml")).unwrap().contains("auto-route-manual"));
     }
 
     #[test]
@@ -1037,7 +1065,7 @@ fn configure_model(local: &LocalAgent, mut request: Value) -> Result<Value> {
         Some(format!("{provider}/{id}"))
     } else { None };
     // A concrete model keeps any saved pair for the next switch back to Auto Route.
-    let revision = local_rpc::configuration::save_model(&path, &before, saved_model.as_deref(), configuration_thinking(&state, detailed)?, None, detailed)
+    let revision = local_rpc::configuration::save_model(&path, &before, saved_model.as_deref(), configuration_thinking(&state, detailed)?, None, None, detailed)
         .map_err(|error| configuration_failure(detailed, "local_model_applied_save_failed", error.into()))?;
     if !response.is_object() { response = json!({}); }
     response["model"] = state["model"].clone(); response["thinkingLevel"] = state["thinkingLevel"].clone();
@@ -1063,23 +1091,33 @@ fn configuration_thinking(state: &Value, detailed: bool) -> Result<Option<&str>>
     Ok(thinking)
 }
 
-fn requested_pair(request: &Value) -> std::result::Result<local_rpc::auto_route::Group, local_rpc::error::LocalError> {
-    serde_json::from_value(request.get("autoRoute").cloned().unwrap_or(Value::Null))
-        .map_err(|_| local_rpc::error::LocalError::new("auto_route_models_required"))
+/// The group a `set_model` to Auto String names. A change of the manual choice alone keeps the saved group.
+fn requested_pair(request: &Value, saved: Option<&local_rpc::auto_route::Group>) -> std::result::Result<local_rpc::auto_route::Group, local_rpc::error::LocalError> {
+    match request.get("autoRoute") {
+        None | Some(Value::Null) if request.get("manual").is_some() =>
+            saved.cloned().ok_or_else(|| local_rpc::error::LocalError::new("auto_route_models_required")),
+        value => serde_json::from_value(value.cloned().unwrap_or(Value::Null))
+            .map_err(|_| local_rpc::error::LocalError::new("auto_route_models_required")),
+    }
 }
 
-/// Tell the router the new pair first, then select `kota/auto` if it is not selected yet. Changing
-/// the pair of an Auto Route agent never re-selects the model, so the current mode stays.
+/// Tell the router the new group and manual choice first, then select `kota/auto` if it is not
+/// selected yet. Changing either for an Auto Route agent never re-selects the model, so the current
+/// turn keeps its model and the next input uses the new choice.
 fn configure_auto_route<T>(local: &LocalAgent, path: &Path, lock: &std::sync::Mutex<T>, before: String, request: &Value,
     selected: Option<&Value>) -> Result<Value> {
     let backend = local.backend.as_ref().context("Local auth context missing")?;
-    let saved = crate::parse_shell_yaml(&before).map_err(|e| anyhow!(e))?.auto_route.map(|p| p.group());
-    let resolved = local_rpc::auto_route::choose(&backend.owned, &requested_pair(request)?, saved.as_ref(),
+    let shell = crate::parse_shell_yaml(&before).map_err(|e| anyhow!(e))?;
+    let saved = shell.auto_route.map(|p| p.group());
+    let resolved = local_rpc::auto_route::choose(&requested_pair(request, saved.as_ref())?, saved.as_ref(),
         |model, thinking| local_rpc::models::resolve_model(backend, model, thinking))?;
     let pair = resolved.auto_route.clone().context("auto_route_models_required")?;
+    let (manual, settled) = local_rpc::auto_route::settle_manual(&pair, local_rpc::auto_route::requested_manual(request, &pair)?,
+        shell.auto_route_manual.as_ref());
     let detailed = request.get("shellRevision").is_some();
     if !local.runtime.is_current() { return Err(local_rpc::error::LocalError::new("local_session_changed").into()); }
-    configuration_rpc(local, json!({"type":"kota_auto_route","group":pair}), detailed)?;
+    let route = local_rpc::auto_route::Route { group:pair.clone(), manual:manual.clone() };
+    configuration_rpc(local, json!({"type":"kota_auto_route","route":route}), detailed)?;
     let already = selected.is_some_and(|m| m["provider"] == resolved.provider_id && m["id"] == resolved.model_id);
     let mut response = if already { json!({"provider":resolved.provider_id,"id":resolved.model_id}) }
         else { configuration_rpc(local, json!({"type":"set_model","provider":resolved.provider_id,"modelId":resolved.model_id}), detailed)? };
@@ -1090,10 +1128,12 @@ fn configure_auto_route<T>(local: &LocalAgent, path: &Path, lock: &std::sync::Mu
     }
     let _guard = lock.lock().unwrap();
     if !local.runtime.is_current() { return Err(configuration_failure(detailed, "local_model_session_replaced", anyhow!("Local model update belongs to a replaced session"))); }
-    let revision = local_rpc::configuration::save_model(path, &before, Some(&resolved.model_arg), configuration_thinking(&state, detailed)?, Some(&pair), detailed)
+    let revision = local_rpc::configuration::save_model(path, &before, Some(&resolved.model_arg), configuration_thinking(&state, detailed)?, Some(&pair),
+        settled.as_ref().map(Option::as_ref), detailed)
         .map_err(|error| configuration_failure(detailed, "local_model_applied_save_failed", error.into()))?;
     if !response.is_object() { response = json!({}); }
     response["model"] = state["model"].clone(); response["thinkingLevel"] = state["thinkingLevel"].clone();
     response["shellRevision"] = json!(revision); response["autoRoute"] = json!(pair);
+    if let Some(manual) = manual { response["manual"] = json!(manual); }
     Ok(response)
 }

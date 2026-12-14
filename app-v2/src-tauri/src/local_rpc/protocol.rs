@@ -138,7 +138,9 @@ pub(crate) struct InjectionDetails {
     pub source_actor_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_intent: Option<String>,
-    /// The composer's String override: a RouteModel id of the target's group, read by kota-ext's router.
+    /// Retired per-message String override (0.1.26-0.1.28 composers). Ledger rows and Pi entries
+    /// written then still carry it, and both parse strictly, so it is still accepted and validated.
+    /// Nothing produces it and the router no longer reads it: the saved manual choice applies instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub route_model: Option<String>,
 }
@@ -315,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn a_composer_route_model_round_trips_is_validated_and_keeps_receipts_parsing() {
+    fn a_retired_route_model_written_by_older_composers_still_round_trips_and_keeps_receipts_parsing() {
         let mut input = fixture("msg-route");
         input.details.route_model = Some("model-2".into());
         input.validate("agent-fable-copper").unwrap();

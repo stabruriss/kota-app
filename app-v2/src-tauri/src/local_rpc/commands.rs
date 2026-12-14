@@ -52,9 +52,6 @@ pub(crate) struct ComposerInput {
     pub text: String,
     #[serde(default)]
     pub soul_input: Option<crate::soul_push::input::Input>,
-    /// A RouteModel id while the composer overrides the target's Auto String; absent means Auto.
-    #[serde(default)]
-    pub route_model: Option<String>,
 }
 
 #[tauri::command]
@@ -68,9 +65,8 @@ pub(crate) async fn local_rpc_targets(app: AppHandle, project_root: String, agen
 pub(crate) async fn local_rpc_submit(app: AppHandle, request: ComposerInput) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let pty = app.state::<PtyManager>();
-        let mut input = Injection::text(&request.message_id, &request.agent_id, request.created_at,
+        let input = Injection::text(&request.message_id, &request.agent_id, request.created_at,
             request.private, "kota.user", request.text, None);
-        input.details.route_model = request.route_model;
         input.validate(&request.agent_id).map_err(|e| e.to_string())?;
         let fallback = if pty.agent_is_local(&request.agent_id) {
             let scope = pty.agent_local_snapshot(&request.agent_id).map_err(|e| e.to_string())?.scope;
@@ -151,7 +147,9 @@ pub(crate) async fn local_rpc_launch_action(app: AppHandle, request: LaunchActio
                 let cwd = agent_cwd(&app, Path::new(&request.project_root), &request.agent_id)?;
                 // Read only SHELL, without adapter repairs or Pi helpers.
                 let saved = SavedModel::read(&cwd)?;
-                Ok(serde_json::json!({"model":saved.model,"thinkingLevel":saved.thinking,"autoRoute":saved.auto_route}))
+                let mut value = serde_json::json!({"model":saved.model,"thinkingLevel":saved.thinking,"autoRoute":saved.auto_route});
+                if let Some(manual) = saved.manual_id() { value["manual"] = serde_json::json!(manual); }
+                Ok(value)
             },
             "begin" => {
                 agent_cwd(&app, Path::new(&request.project_root), &request.agent_id)?;
@@ -372,15 +370,13 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn composer_input_takes_an_optional_route_model_and_still_rejects_unknown_fields() {
+    fn composer_input_no_longer_names_a_route_model_and_rejects_unknown_fields() {
+        // The String choice is saved per agent and applies to every input, so a send never carries one.
         let base = json!({"projectRoot":"/fixture","agentId":"agent-fable-copper","messageId":"msg-1",
             "createdAt":"2026-10-21T00:00:00Z","private":false,"text":"hello"});
-        assert_eq!(serde_json::from_value::<ComposerInput>(base.clone()).unwrap().route_model, None);
-        let mut routed = base.clone();
+        serde_json::from_value::<ComposerInput>(base.clone()).unwrap();
+        let mut routed = base;
         routed["routeModel"] = json!("model-2");
-        assert_eq!(serde_json::from_value::<ComposerInput>(routed).unwrap().route_model.as_deref(), Some("model-2"));
-        let mut unknown = base;
-        unknown["routeModels"] = json!("model-2");
-        assert!(serde_json::from_value::<ComposerInput>(unknown).is_err());
+        assert!(serde_json::from_value::<ComposerInput>(routed).is_err());
     }
 }

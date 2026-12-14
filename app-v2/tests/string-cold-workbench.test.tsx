@@ -109,17 +109,16 @@ it('lets an existing valid Auto String reach the backend launch gate without tre
   expect(rpc.controlLocalWorkbench).not.toHaveBeenCalled();
 });
 
-it.each(['none', 'rejected'] as const)('keeps a saved Auto String selected with a %s key and uses the existing choose-model flow', async status => {
+it.each(['none', 'rejected'] as const)('can start a saved Auto String with a %s key: Jev is needed only when Auto routes', async status => {
   ipc.settings = { schema: 1, provider: 'openrouter', ready: false, keys: [{ providerId: 'openrouter', status }] };
   const p = props(); render(<LocalAgentWorkbench {...p} />);
-  await screen.findByText('Choose a model to continue.');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Start session' })).toBeEnabled());
+  expect(screen.queryByText('Choose a model to continue.')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Local model' })).toHaveTextContent('Auto String');
-  expect(screen.queryByRole('button', { name: 'Start session' })).not.toBeInTheDocument();
-  expect(p.onResume).not.toHaveBeenCalled();
+  expect(screen.getByText(status === 'rejected' ? 'Jev key rejected. Update it in Puppeteer.' : 'Set up Jev to use Auto Mode', { exact: false })).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: 'Local model' }));
-  expect(screen.getByRole('option', { name: /^Auto String/ })).toBeDisabled();
+  expect(screen.getByRole('option', { name: /^Auto String/ })).toBeEnabled();
   expect(screen.getAllByRole('button', { name: 'Jev settings' }).length).toBeGreaterThan(0);
-  expect(startup.localLaunchAction).not.toHaveBeenCalledWith(root, agentId, 'begin', expect.anything());
 });
 
 it('holds Start and New session until the offline group save completes, including the debounce window', async () => {

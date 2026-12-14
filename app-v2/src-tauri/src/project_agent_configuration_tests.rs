@@ -48,4 +48,9 @@ fn detail_same_auto_model_group_edits_still_send_the_complete_group() {
     assert_eq!(value["provider"], "kota"); assert_eq!(value["modelId"], "auto");
     assert_eq!(value["autoRoute"], json!(request.auto_route));
     assert_eq!(value["shellRevision"], "opening-revision");
+    assert!(value.get("manual").is_none());
+    request.enable_auto_string = true;
+    let enabled = local_detail_selection_request(&shell, &request).unwrap().unwrap();
+    assert_eq!(enabled.get("manual"), Some(&serde_json::Value::Null));
+    assert_eq!(enabled["autoRoute"], json!(request.auto_route));
 }

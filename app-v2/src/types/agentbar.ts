@@ -1,3 +1,4 @@
+import type { ProjectAgentNameFieldsPayload } from '../pty-client';
 import type { AgentId, SeatState } from './scene';
 import type { AgentCli } from './agent-pty';
 
@@ -23,6 +24,7 @@ export interface WorkingHero {
   templateId?: AgentId;
   cli: AgentCli;
   name: string;
+  nameFields?: ProjectAgentNameFieldsPayload | null;
   record: string;
   avatarId?: string | null;
   avatarClass?: string;

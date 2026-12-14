@@ -10,7 +10,8 @@ import { RailMotion, railPose, type RailPlayOptions } from './rail-motion';
 /** A press on a control, on text that can be selected or on a list of choices never starts a drag. The rest of a card does. */
 const NO_DRAG = 'button, a, [role="switch"], input, select, textarea, .violet-summary-fault, .bartender-pull-conflict-picker';
 const GAP = 8;
-const CARD_HEIGHT = 112;
+/** The part of a tall carried card whose middle is its aim: the hand holds a card near its top, not halfway down a long one. */
+const AIM_HEIGHT = 112;
 const DRAG_DISTANCE = 5;
 /** Past this share of the neighbour, pushing on reorders instead of stacking. */
 const REORDER_LINE = 0.75;
@@ -278,7 +279,7 @@ export class RailDeck {
     const rubber = (over: number) => Math.min(34, over * 0.5);
     const held = hand < first ? first - rubber(first - hand) : hand > last ? last + rubber(hand - last) : hand;
     const top = d.target ? held + (this.slot(d.target).getBoundingClientRect().top - held) * 0.32 * d.lean : held;
-    d.probe = hand + Math.min(this.faceHeight(d.id), CARD_HEIGHT) / 2;
+    d.probe = hand + Math.min(this.faceHeight(d.id), AIM_HEIGHT) / 2;
     const dx = Math.max(-5, Math.min(5, (d.x - d.startX) * 0.08));
     for (const id of d.members) {
       const slot = this.slot(id);

@@ -1,12 +1,14 @@
 /** Scene types — mirror the structures CD ships in `canvas/data.jsx`.
  *  M1 uses mock data; M4+ replaces this with live PTY state + Violet log. */
 
+import type { ProjectAgentNameFieldsPayload } from '../pty-client';
 import type { ReactNode } from 'react';
 
 export type AgentId = string;
 
 export interface Agent {
   name: string;
+  nameFields?: ProjectAgentNameFieldsPayload | null;
   emoji: string;
   role: string;
   hue: string;
@@ -20,13 +22,6 @@ export interface Agent {
 }
 
 export type SeatState = 'speaking' | 'thinking' | 'idle' | 'empty';
-
-export interface SeatPosition {
-  id: AgentId;
-  left: number;
-  top: number;
-  facing: 'up' | 'down';
-}
 
 export type TerminalFocus = 'focused' | 'behind' | 'collapsed';
 export type TerminalStatus = 'running' | 'blocked' | 'idle';

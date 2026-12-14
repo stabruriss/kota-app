@@ -133,16 +133,6 @@ import avatarUserDefault from '../assets/tavern/optimized/avatars/user-default.w
 import avatarViolet from '../assets/tavern/optimized/avatars/violet.webp';
 import profileStage from '../assets/tavern/optimized/backgrounds/profile-stage.webp';
 import tavernRoom from '../assets/tavern/optimized/backgrounds/tavern-room.webp';
-import roomClassic from '../assets/tavern/optimized/rooms/classic.webp';
-import roomObservatory from '../assets/tavern/optimized/rooms/observatory.webp';
-import roomStudy from '../assets/tavern/optimized/rooms/study.webp';
-import roomWorkshop from '../assets/tavern/optimized/rooms/workshop.webp';
-import tableEmber from '../assets/tavern/optimized/tables/ember.webp';
-import tableParchment from '../assets/tavern/optimized/tables/parchment.webp';
-import tableStar from '../assets/tavern/optimized/tables/star.webp';
-import tableTerminal from '../assets/tavern/optimized/tables/terminal.webp';
-import tableWalnut from '../assets/tavern/optimized/tables/walnut.webp';
-import tableWarm from '../assets/tavern/optimized/tables/warm.webp';
 import iconGhost from '../assets/tavern/icons/ghost.svg';
 import iconShell from '../assets/tavern/icons/shell.svg';
 import iconSkills from '../assets/tavern/icons/skills.svg';
@@ -150,7 +140,7 @@ import { PROVIDER_ICONS, type ProviderId } from '../lib/provider-icons';
 import { KOTA_LOCAL_ENABLED } from '../lib/local-rpc';
 import { KOTA_LOCAL_LINK_EVENT, catalogModel, linkedCatalogProviders, localThinkingForModel, requestKotaLocalLink, type KotaLocalLinkTarget } from '../lib/local-auth';
 import { useJevSettings } from '../lib/jev';
-import { AUTO_ROUTE_MODEL, stringDraftComplete, stringGroupToDraft, stringGroupYaml, type AutoRouteGroup } from '../lib/string-routing';
+import { AUTO_ROUTE_MODEL, AUTO_STRING_NO_JEV_COPY, stringDraftComplete, stringGroupToDraft, stringGroupYaml, type AutoRouteGroup } from '../lib/string-routing';
 import { StringLocalModelPicker } from './StringLocalModelPicker';
 import { PuppeteerTavernConfig } from './PuppeteerTavernConfig';
 import { tavernLocalState, useTavernLocal, type TavernLocal } from '../lib/tavern-local';
@@ -323,16 +313,6 @@ const TAVERN_PRELOAD_ASSETS = [
   iconSkills,
   iconShell,
   iconGhost,
-  roomClassic,
-  roomStudy,
-  roomWorkshop,
-  roomObservatory,
-  tableWarm,
-  tableWalnut,
-  tableEmber,
-  tableTerminal,
-  tableStar,
-  tableParchment,
 ];
 
 const TAVERN_CRITICAL_PRELOAD_ASSETS = [
@@ -346,7 +326,6 @@ const TAVERN_CRITICAL_PRELOAD_ASSETS = [
   avatarKimi,
   avatarKotaLocal,
   avatarUserDefault,
-  roomClassic,
 ];
 
 interface PreparedTavernOpenState {
@@ -2645,7 +2624,7 @@ function AgentProfileOverlay({
     !editingLocal && editEffort.trim() ? { id: editEffort.trim(), label: editEffort.trim(), source: 'current' } : null,
   ]);
   const editModelRefreshing = modelRefreshBusy === editProvider || (editingLocal && local.catalog.loading);
-  const localSelectionReady = automatic ? stringValid && !!jev.settings?.ready && !jev.loading && !jev.failed
+  const localSelectionReady = automatic ? stringValid
     && !!editAutoRoute && stringDraftComplete(stringGroupToDraft(editAutoRoute))
     : !local.catalog.loading && !local.catalog.failed && editModelSeed.some(model => model.id === editModel.trim())
       && !!localModel?.thinkingLevels.includes(editEffort);
@@ -2970,7 +2949,7 @@ function AgentProfileOverlay({
             {shellProviderId === 'kota-local' && !showingAutoRoute && (
               <TavernLocalStatus state={localState} onRetry={() => void local.auth.refresh()} onSignIn={() => requestLeave('kota-local')} />
             )}
-            {showingAutoRoute && !editing && <p className="tavern-local-auth-note" role="status">{jev.loading ? 'Checking Jev…' : jev.failed ? 'Jev settings unavailable. Retry in Puppeteer.' : jev.settings?.ready ? 'Jev configured' : jev.settings?.keys.find(key => key.providerId === jev.settings!.provider)?.status === 'rejected' ? 'Jev key rejected. Update it in Puppeteer.' : 'Set up Jev to use Auto String'}{!jev.settings?.ready && <button type="button" onClick={() => requestLeave('puppeteer-jev')}>Jev settings</button>}</p>}
+            {showingAutoRoute && !editing && <p className="tavern-local-auth-note" role="status">{jev.loading ? 'Checking Jev…' : jev.failed ? 'Jev settings unavailable. Retry in Puppeteer.' : jev.settings?.ready ? 'Jev configured' : jev.settings?.keys.find(key => key.providerId === jev.settings!.provider)?.status === 'rejected' ? 'Jev key rejected. Update it in Puppeteer.' : AUTO_STRING_NO_JEV_COPY}{!jev.settings?.ready && <button type="button" onClick={() => requestLeave('puppeteer-jev')}>Jev settings</button>}</p>}
             {editing && (
               <div className="project-agent-shell-apply-note">{editingLocal && !stringValid ? 'Finish the Auto String configuration before saving.' : localMissingModel ? 'Choose a model before saving.' : 'SHELL changes apply to the next incarnation.'}</div>
             )}

@@ -3,6 +3,7 @@ import { createRef, useState, type ComponentProps } from 'react';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from '../src/App';
+import { getRoom } from '../src/lib/room-layout';
 import { formatStorageMeasurementAge } from '../src/chrome/TavernModal';
 import { FileTree } from '../src/chrome/FileTree';
 import { AgentWindowsLayer, terminalDropTargetAtPosition, type AgentWindowsLayerHandle } from '../src/chrome/AgentWindowsLayer';
@@ -645,7 +646,7 @@ describe('M1 · canvas shell landmarks', () => {
   it('shows 8 empty recruit seats', () => {
     const { container } = render(<App />);
     expect(container.querySelectorAll('.seat').length).toBe(8);
-    expect(screen.getAllByText('Open seat').length).toBe(8);
+    expect(screen.getAllByRole('button', { name: 'Open seat (add agent)' })).toHaveLength(8);
   });
 
   it('right column has system agents and memory summary, with Hot Memory parked', () => {
@@ -5500,7 +5501,7 @@ describe('M6.A · quick incarnate picker', () => {
     await userEvent.click(await screen.findByTestId('incarnate-shortcut-hero-cc'));
     const alice = await waitForNewAgentChip(before);
     expect(within(screen.getByTestId('seat-violet')).getByText('CC')).toBeInTheDocument();
-    expect(screen.getByTestId('seat-bob')).toHaveTextContent('Open seat');
+    expect(screen.getByTestId('seat-bob')).toHaveAccessibleName('Open seat (add agent)');
     await waitFor(() => expect(winFrame(alice)).toHaveClass('focused'));
   });
 
@@ -5610,157 +5611,257 @@ describe('M1 · popups', () => {
   });
 });
 
-// ═══════════════════════════════ M2 · salvage ═══════════════════════════════
-//  Fire / Magic / Flora hearth + Room / Desk / Center palette picker with
-//  translucent-vignette overlays (mix-blend-mode: soft-light), NOT flat bg.
-describe('M2 · hearth centerpiece', () => {
+describe('Room decoration', () => {
+  const roomKey = 'kota-v2.project-appearance.kota.kota-v2.room-theme';
+  const centerKey = 'kota-v2.project-appearance.kota.kota-v2.centerpiece';
+  const panXKey = 'kota-v2.project-appearance.kota.kota-v2.room-pan-x';
+  const panYKey = 'kota-v2.project-appearance.kota.kota-v2.room-pan-y';
+  let storage: Map<string, string>;
+
   beforeEach(() => {
-    // happy-dom's localStorage doesn't implement clear(); wipe the M2 keys explicitly.
-    for (const key of [
-      'kota-v2.layout-mode',
-      'kota-v2.centerpiece',
-      'kota-v2.project-appearance.kota.kota-v2.centerpiece',
-      'kota-v2.room-color',
-      'kota-v2.desk-color',
-    ]) {
-      try { window.localStorage.removeItem(key); } catch { /* ignore */ }
+    const local = withMockLocalStorage({ 'kota-v2.dev.project-root': '/tmp/kota-test' });
+    storage = local.storage;
+    return local.restore;
+  });
+
+  function seatStage(onSwapSeats = vi.fn(), projectRoot = '/tmp/a') {
+    return (
+      <Stage
+        sceneKey="conversation" liveAgents={new Set()} targetAgent={null}
+        tableSlots={[null, null, null, null, null, null, null, 'alice' as AgentId]}
+        projectRoot={projectRoot} onOpenAgent={vi.fn()} onSwapSeats={onSwapSeats}
+        centerpiece="fire" roomTheme="classic" onChangeCenter={vi.fn()} onChangeRoomTheme={vi.fn()}
+      />
+    );
+  }
+
+  it('restores a collapsed seat on demand or after 2.5 seconds, without hiding it in another project', () => {
+    vi.useFakeTimers();
+    try {
+      const view = render(seatStage());
+      const light = screen.getByRole('button', { name: /Collapse .+’s card/ });
+      const seat = screen.getByTestId('seat-alice');
+      fireEvent.click(light);
+      expect(light).toHaveAccessibleName(/Restore .+’s card/);
+      act(() => vi.advanceTimersByTime(1000));
+      fireEvent.click(light);
+      expect(seat).not.toHaveAttribute('inert');
+      fireEvent.click(light);
+      act(() => vi.advanceTimersByTime(2499));
+      expect(seat).toHaveAttribute('inert');
+      act(() => vi.advanceTimersByTime(1));
+      expect(seat).not.toHaveAttribute('inert');
+      fireEvent.click(light);
+      view.rerender(seatStage(vi.fn(), '/tmp/b'));
+      expect(screen.getByTestId('seat-alice')).not.toHaveAttribute('inert');
+    } finally {
+      vi.useRealTimers();
     }
   });
 
-  it('mounts Fire by default into the hearth slot', () => {
+  it('accepts drops at both the empty card center and its recruit button', () => {
+    const swap = vi.fn();
+    render(seatStage(swap));
+    const add = screen.getByTestId('seat-bob');
+    vi.spyOn(add.closest('[data-seat-index]')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(128, 96, 144, 208));
+    vi.spyOn(add, 'getBoundingClientRect').mockReturnValue(new DOMRect(184, 306, 32, 32));
+    for (const clientY of [200, 322]) {
+      fireEvent.pointerDown(screen.getByTestId('seat-alice'), { button: 0, clientX: 500, clientY: 300 });
+      fireEvent.pointerMove(window, { clientX: 200, clientY });
+      fireEvent.pointerUp(window);
+    }
+    expect(swap.mock.calls).toEqual([[7, 1], [7, 1]]);
+  });
+
+  it('starts in Classic Tavern with Fire, and keeps the controls closed', () => {
     const { container } = render(<App />);
-    const hearth = screen.getByTestId('hearth');
-    expect(hearth).toHaveAttribute('data-centerpiece', 'fire');
-    // Hearth lives inside the slot that Stage.tsx exposes for mounting.
-    const slot = container.querySelector('#hearth-anim-slot');
-    expect(slot).toContainElement(hearth);
-  });
-
-  it('clicking Magic switches the centerpiece to magic', async () => {
-    render(<App />);
-    await userEvent.click(screen.getByTestId('picker-trigger'));
-    await userEvent.click(screen.getByTestId('center-magic'));
-    // M3.4: hearth crossfades — wait for the old sprite to exit.
-    await waitFor(() => {
-      const hearths = screen.getAllByTestId('hearth');
-      expect(hearths).toHaveLength(1);
-      expect(hearths[0]).toHaveAttribute('data-centerpiece', 'magic');
-    });
-  });
-
-  it('clicking Flora switches the centerpiece to flora', async () => {
-    render(<App />);
-    await userEvent.click(screen.getByTestId('picker-trigger'));
-    await userEvent.click(screen.getByTestId('center-flora'));
-    await waitFor(() => {
-      const hearths = screen.getAllByTestId('hearth');
-      expect(hearths).toHaveLength(1);
-      expect(hearths[0]).toHaveAttribute('data-centerpiece', 'flora');
-    });
-  });
-
-  it('all three hearth sprites are loaded with distinct background images', async () => {
-    render(<App />);
-    const fireBg = screen.getByTestId('hearth').style.backgroundImage;
-    await userEvent.click(screen.getByTestId('picker-trigger'));
-    await userEvent.click(screen.getByTestId('center-magic'));
-    await waitFor(() => expect(screen.getAllByTestId('hearth')).toHaveLength(1));
-    const magicBg = screen.getByTestId('hearth').style.backgroundImage;
-    await userEvent.click(screen.getByTestId('center-flora'));
-    await waitFor(() => expect(screen.getAllByTestId('hearth')).toHaveLength(1));
-    const floraBg = screen.getByTestId('hearth').style.backgroundImage;
-    // All three resolve to different URLs (Vite asset imports).
-    expect(fireBg).not.toBe('');
-    expect(fireBg).not.toBe(magicBg);
-    expect(magicBg).not.toBe(floraBg);
-    expect(fireBg).not.toBe(floraBg);
-  });
-
-  // Persistence across remount is exercised manually — happy-dom 15's
-  // Storage proxy doesn't consistently expose getItem/setItem in the test
-  // execution context, so we skip round-trip assertions and trust the
-  // thin try/catch localStorage wrapper in App.tsx.
-});
-
-describe('M2 · theme picker (Room Light / Desk Light) — translucent vignette', () => {
-  beforeEach(() => {
-    // happy-dom's localStorage doesn't implement clear(); wipe the M2 keys explicitly.
-    for (const key of [
-      'kota-v2.layout-mode',
-      'kota-v2.centerpiece',
-      'kota-v2.room-color',
-      'kota-v2.desk-color',
-    ]) {
-      try { window.localStorage.removeItem(key); } catch { /* ignore */ }
-    }
-  });
-
-  it('picker is collapsed by default — only the trigger is visible', () => {
-    render(<App />);
-    expect(screen.getByTestId('picker-trigger')).toBeInTheDocument();
+    expect(container.querySelector('.room-art img')).toHaveAttribute('src', getRoom('classic').image);
+    expect(container.querySelector('#hearth-anim-slot')).toContainElement(screen.getByTestId('hearth'));
+    expect(screen.getByTestId('hearth')).toHaveAttribute('data-centerpiece', 'fire');
+    expect(screen.getByTestId('picker-trigger')).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByTestId('picker-popover')).not.toBeInTheDocument();
   });
 
-  it('clicking the trigger opens the popover with Room Light / Desk Light / Center rows', async () => {
-    render(<App />);
-    await userEvent.click(screen.getByTestId('picker-trigger'));
-    const popover = await screen.findByTestId('picker-popover');
-    expect(within(popover).getByText(/Room Light/i)).toBeInTheDocument();
-    expect(within(popover).getByText(/Desk Light/i)).toBeInTheDocument();
-    expect(within(popover).getByText(/Center/i)).toBeInTheDocument();
-    // 5 Room Light swatches + 5 Desk Light swatches = 10 color-dots.
-    expect(popover.querySelectorAll('.color-dot').length).toBe(10);
+  it('resets retired rooms but keeps the chosen animation', () => {
+    storage.set(roomKey, 'workshop');
+    storage.set(centerKey, 'magic');
+    const { container } = render(<App />);
+    expect(container.querySelector('.room-art img')).toHaveAttribute('src', getRoom('classic').image);
+    expect(screen.getByTestId('hearth')).toHaveAttribute('data-centerpiece', 'magic');
+    expect(container.querySelector('.rt-desk, .room-tint, .desk-tint')).toBeNull();
   });
 
-  it('Esc closes the popover', async () => {
+  it('offers rooms and centerpieces with one active choice in each group', async () => {
     render(<App />);
     await userEvent.click(screen.getByTestId('picker-trigger'));
-    await screen.findByTestId('picker-popover');
+    const picker = within(screen.getByTestId('picker-popover'));
+    const rooms = within(picker.getByRole('group', { name: 'Room' }));
+    const centers = within(picker.getByRole('group', { name: 'Sprite' }));
+    expect(rooms.getAllByRole('button')).toHaveLength(12);
+    expect(centers.getAllByRole('button')).toHaveLength(7);
+    expect(rooms.getAllByAltText('')).toHaveLength(12);
+    expect(centers.getByRole('button', { name: 'Moon Jelly' }).querySelector('[data-centerpiece="jelly"]')).toBeTruthy();
+    expect(rooms.getByRole('button', { pressed: true })).toBe(screen.getByTestId('room-theme-classic'));
+    expect(centers.getByRole('button', { pressed: true })).toBe(screen.getByTestId('center-fire'));
+  });
+
+  it('applies and remembers both choices independently in the current project', async () => {
+    const view = render(<App />);
+    const image = () => view.container.querySelector('.room-art img')?.getAttribute('src');
+    const original = image();
+    const thirdSeat = () => view.container.querySelector<HTMLElement>('[data-seat-index="2"]')?.style.left;
+    const oldLeft = thirdSeat();
+    await userEvent.click(screen.getByTestId('picker-trigger'));
+    await userEvent.click(screen.getByTestId('room-theme-garden'));
+    expect(image()).not.toEqual(original);
+    expect(thirdSeat()).not.toEqual(oldLeft);
+    expect(screen.getByTestId('room-theme-garden')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('center-fire')).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(screen.getByTestId('center-jelly'));
+    expect(storage.get(roomKey)).toBe('garden');
+    expect(storage.get(centerKey)).toBe('jelly');
+    expect(storage.has('kota-v2.room-theme')).toBe(false);
+    expect(storage.has('kota-v2.centerpiece')).toBe(false);
+    view.unmount();
+    const restored = render(<App />);
+    expect(restored.container.querySelector('.room-art img')).toHaveAttribute('src', getRoom('garden').image);
+    expect(screen.getByTestId('hearth')).toHaveAttribute('data-centerpiece', 'jelly');
+  });
+
+  it('previews camera and card changes and saves them for this project on release', async () => {
+    const cameraKey = 'kota-v2.project-appearance.kota.kota-v2.room-camera';
+    const cardKey = 'kota-v2.project-appearance.kota.kota-v2.room-card';
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1076, 862));
+    const view = render(<App />);
+    await userEvent.click(screen.getByTestId('picker-trigger'));
+    const slider = (name: string) => screen.getByRole('slider', { name });
+    const card = slider('Card');
+    expect(slider('Camera')).toHaveAttribute('aria-valuetext', '0.52×');
+    expect(card).toHaveValue('20');
+    fireEvent.pointerDown(card);
+    fireEvent.change(card, { target: { value: '0' } });
+    expect(view.container.querySelector('.stage-room-area')).toHaveAttribute('data-glass', 'clear');
+    expect(storage.has(cardKey)).toBe(false);
+    fireEvent.pointerUp(window);
+    fireEvent.change(slider('Camera'), { target: { value: '35' } });
+    expect(storage.get(cameraKey)).toBe('35');
+    fireEvent.change(slider('Camera'), { target: { value: '-100' } });
+    expect(storage.get(cameraKey)).toBe('-200');
+    expect(storage.get(cardKey)).toBe('0');
+
+    view.unmount();
+    render(<App />);
+    await userEvent.click(screen.getByTestId('picker-trigger'));
+    expect(slider('Camera')).toHaveValue('-100');
+    expect(slider('Card')).toHaveValue('0');
+    await userEvent.click(screen.getByRole('button', { name: 'Reset camera and card' }));
+    expect(storage.get(cameraKey)).toBe('-100');
+    expect(storage.get(cardKey)).toBe('20');
+  });
+
+  function openRoomControls() {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1076, 862));
+    const app = render(<App />);
+    fireEvent.click(screen.getByTestId('picker-trigger'));
+    const picker = within(screen.getByTestId('picker-popover'));
+    const button = (name: string) => picker.getByRole('button', { name });
+    const area = app.container.querySelector<HTMLElement>('.stage-room-area')!;
+    return { app, picker, button, area };
+  }
+
+  it('disables only the direction with no artwork left to reveal', () => {
+    const { button, picker } = openRoomControls();
+    fireEvent.change(picker.getByRole('slider', { name: 'Camera' }), { target: { value: '-100' } });
+    expect(button('Move room right')).toBeDisabled();
+    fireEvent.click(button('Reset camera zoom'));
+    expect(button('Move room left')).toBeDisabled();
+    expect(button('Move room right')).toBeEnabled();
+    fireEvent.click(button('Move room right'));
+    expect(button('Move room left')).toBeEnabled();
+  });
+
+  it('previews a held move and restores the project position saved on release', () => {
+    const { app, button, area } = openRoomControls();
+    fireEvent.pointerDown(button('Move room right'), { button: 0 });
+    const moved = area.style.getPropertyValue('--room-camera');
+    expect(moved).toContain('translate(');
+    expect(storage.has(panXKey)).toBe(false);
+    fireEvent.pointerUp(window);
+    expect(Number(storage.get(panXKey))).toBeGreaterThan(0);
+    expect(storage.has(panYKey)).toBe(false);
+    app.unmount();
+    const restored = render(<App />);
+    const room = restored.container.querySelector<HTMLElement>('.stage-room-area')!;
+    expect(room.style.getPropertyValue('--room-camera')).toBe(moved);
+  });
+
+  it('restores room position independently of camera and card', () => {
+    storage.set(panXKey, '50');
+    storage.set(panYKey, '-25');
+    const { picker, button } = openRoomControls();
+    const card = picker.getByRole('slider', { name: 'Card' });
+    fireEvent.change(card, { target: { value: '60' } });
+    fireEvent.click(button('Reset camera and card'));
+    expect(storage.get(panXKey)).toBe('50');
+    fireEvent.change(card, { target: { value: '70' } });
+    fireEvent.click(button('Restore room position'));
+    expect([storage.get(panXKey), storage.get(panYKey)]).toEqual(['0', '0']);
+    expect(card).toHaveValue('70');
+    expect(button('Restore room position')).toBeDisabled();
+  });
+
+  it('keeps both strips closed after adjustments and lets each reopen independently', () => {
+    const { button, picker } = openRoomControls();
+    const panels = () => ['Room', 'Sprite'].map(name => button(name).getAttribute('aria-expanded'));
+    fireEvent.click(button('Reset camera zoom'));
+    expect(panels()).toEqual(['false', 'false']);
+    fireEvent.click(button('Sprite'));
+    expect(panels()).toEqual(['false', 'true']);
+    fireEvent.click(button('Room'));
+    fireEvent.click(button('Sprite'));
+    expect(panels()).toEqual(['true', 'false']);
+    const slider = picker.getByRole('slider', { name: 'Card' });
+    fireEvent.keyDown(slider, { key: 'ArrowRight' });
+    fireEvent.keyUp(slider, { key: 'ArrowRight' });
+    expect(panels()).toEqual(['false', 'false']);
+    fireEvent.click(button('Close'));
+    fireEvent.click(screen.getByTestId('picker-trigger'));
+    expect(screen.getByRole('group', { name: 'Room' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Sprite' })).toBeInTheDocument();
+  });
+
+  it('crossfades the slot to a distinct sprite for every centerpiece', async () => {
+    const { container } = render(<App />);
+    const slot = within(container.querySelector<HTMLElement>('#hearth-anim-slot')!);
+    const images = new Set([slot.getByTestId('hearth').style.backgroundImage]);
+    await userEvent.click(screen.getByTestId('picker-trigger'));
+    for (const id of ['magic', 'flora', 'aurora', 'jelly', 'black-hole', 'storm']) {
+      await userEvent.click(screen.getByTestId(`center-${id}`));
+      await waitFor(() => expect(slot.getByTestId('hearth')).toHaveAttribute('data-centerpiece', id));
+      images.add(slot.getByTestId('hearth').style.backgroundImage);
+    }
+    expect(images.size).toBe(7);
+    expect(images.has('')).toBe(false);
+  });
+
+  it('closes on Escape, the close button, a second brush click or a click outside', async () => {
+    render(<App />);
+    const brush = screen.getByTestId('picker-trigger');
+    await userEvent.click(brush);
     await userEvent.keyboard('{Escape}');
-    await waitFor(() => {
-      expect(screen.queryByTestId('picker-popover')).not.toBeInTheDocument();
-    });
+    expect(screen.queryByTestId('picker-popover')).not.toBeInTheDocument();
+    expect(brush).toHaveFocus();
+    await userEvent.click(brush);
+    await userEvent.click(within(screen.getByTestId('picker-popover')).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByTestId('picker-popover')).not.toBeInTheDocument();
+    expect(brush).toHaveFocus();
+    await userEvent.click(brush);
+    await userEvent.click(brush);
+    expect(screen.queryByTestId('picker-popover')).not.toBeInTheDocument();
+    await userEvent.click(brush);
+    await userEvent.click(document.body);
+    expect(screen.queryByTestId('picker-popover')).not.toBeInTheDocument();
   });
-
-  it('mounts translucent-vignette overlays (not flat bg) for Room and Desk', () => {
-    render(<App />);
-    // Per UI spec: picker apply = translucent overlay divs, NOT flat bg swap.
-    const roomTint = screen.getByTestId('room-tint');
-    const deskTint = screen.getByTestId('desk-tint');
-    expect(roomTint).toBeInTheDocument();
-    expect(deskTint).toBeInTheDocument();
-    // Rely on JSDOM returning class names rather than computed styles; the
-    // actual `mix-blend-mode: soft-light` lives in canvas.css (jsdom doesn't
-    // parse that) but the overlay DOM nodes are the testable contract.
-    expect(roomTint).toHaveClass('room-tint');
-    expect(deskTint).toHaveClass('desk-tint');
-  });
-
-  it('clicking a Room swatch writes the color into --room-tint-color on .stage', async () => {
-    const { container } = render(<App />);
-    // After UI-fix-room-bg the room tint moved to .stage so the painted
-    // area covers the whole room (not just the 1120x660 scene rect).
-    const stage = container.querySelector('.stage') as HTMLElement;
-    expect(stage.style.getPropertyValue('--room-tint-color')).toBe('#2C2720');
-    await userEvent.click(screen.getByTestId('picker-trigger'));
-    await userEvent.click(screen.getByTestId('room-swatch-sage'));
-    expect(stage.style.getPropertyValue('--room-tint-color')).toBe('#8AAE8E');
-    expect(screen.getByTestId('room-swatch-sage')).toHaveClass('active');
-  });
-
-  it('clicking a Desk swatch writes the color into --desk-tint-color on .rt-desk', async () => {
-    const { container } = render(<App />);
-    const desk = container.querySelector('.rt-desk') as HTMLElement;
-    // default = Walnut serious light.
-    expect(desk.style.getPropertyValue('--desk-tint-color')).toBe('#2A2119');
-    await userEvent.click(screen.getByTestId('picker-trigger'));
-    await userEvent.click(screen.getByTestId('desk-swatch-copper'));
-    expect(desk.style.getPropertyValue('--desk-tint-color')).toBe('#BA8A73');
-    expect(screen.getByTestId('desk-swatch-copper')).toHaveClass('active');
-  });
-
-  // (See note in 'M2 · hearth centerpiece' about happy-dom Storage —
-  // localStorage round-trip assertions live outside this file if added.)
 });
 
 // ═════════════════════════════════ P3v2 · agent ribbon ═════════════════════════
@@ -5972,15 +6073,9 @@ describe('P3 · workspace file tree', () => {
         targetAgent={null}
         onOpenAgent={vi.fn()}
         centerpiece="fire"
-        roomColor="#2b2c2f"
-        deskColor="#6d5241"
         roomTheme="classic"
-        deskTheme="warm"
         onChangeCenter={vi.fn()}
-        onChangeRoom={vi.fn()}
-        onChangeDesk={vi.fn()}
         onChangeRoomTheme={vi.fn()}
-        onChangeDeskTheme={vi.fn()}
       />,
     );
 
@@ -6011,15 +6106,9 @@ describe('P3 · workspace file tree', () => {
       targetAgent: null,
       onOpenAgent: vi.fn(),
       centerpiece: 'fire',
-      roomColor: '#2b2c2f',
-      deskColor: '#6d5241',
       roomTheme: 'classic',
-      deskTheme: 'warm',
       onChangeCenter: vi.fn(),
-      onChangeRoom: vi.fn(),
-      onChangeDesk: vi.fn(),
       onChangeRoomTheme: vi.fn(),
-      onChangeDeskTheme: vi.fn(),
       projectRoot: '/tmp/project-1',
     } satisfies ComponentProps<typeof Stage>;
     const view = render(
@@ -6076,15 +6165,9 @@ describe('P3 · workspace file tree', () => {
         targetAgent={null}
         onOpenAgent={vi.fn()}
         centerpiece="fire"
-        roomColor="#2b2c2f"
-        deskColor="#6d5241"
         roomTheme="classic"
-        deskTheme="warm"
         onChangeCenter={vi.fn()}
-        onChangeRoom={vi.fn()}
-        onChangeDesk={vi.fn()}
         onChangeRoomTheme={vi.fn()}
-        onChangeDeskTheme={vi.fn()}
         agentHydrationFailed
         onRetryAgentHydration={onRetryAgentHydration}
       />,
@@ -6112,15 +6195,9 @@ describe('P3 · workspace file tree', () => {
         onOpenAgent={vi.fn()}
         onToggleGroupChat={vi.fn()}
         centerpiece="fire"
-        roomColor="#2b2c2f"
-        deskColor="#6d5241"
         roomTheme="classic"
-        deskTheme="warm"
         onChangeCenter={vi.fn()}
-        onChangeRoom={vi.fn()}
-        onChangeDesk={vi.fn()}
         onChangeRoomTheme={vi.fn()}
-        onChangeDeskTheme={vi.fn()}
       />,
     );
 
@@ -6142,15 +6219,9 @@ describe('P3 · workspace file tree', () => {
         targetAgent={null}
         onOpenAgent={vi.fn()}
         centerpiece="fire"
-        roomColor="#2b2c2f"
-        deskColor="#6d5241"
         roomTheme="classic"
-        deskTheme="warm"
         onChangeCenter={vi.fn()}
-        onChangeRoom={vi.fn()}
-        onChangeDesk={vi.fn()}
         onChangeRoomTheme={vi.fn()}
-        onChangeDeskTheme={vi.fn()}
       />,
     );
 
@@ -6179,15 +6250,9 @@ describe('P3 · workspace file tree', () => {
         onOpenAgent={onOpenAgent}
         onDblClickAgent={onDblClickAgent}
         centerpiece="fire"
-        roomColor="#2b2c2f"
-        deskColor="#6d5241"
         roomTheme="classic"
-        deskTheme="warm"
         onChangeCenter={vi.fn()}
-        onChangeRoom={vi.fn()}
-        onChangeDesk={vi.fn()}
         onChangeRoomTheme={vi.fn()}
-        onChangeDeskTheme={vi.fn()}
       />,
     );
 
@@ -6230,15 +6295,9 @@ describe('P3 · workspace file tree', () => {
         onAgentContextMenu={onAgentContextMenu}
         onCommendAgent={onCommendAgent}
         centerpiece="fire"
-        roomColor="#2b2c2f"
-        deskColor="#6d5241"
         roomTheme="classic"
-        deskTheme="warm"
         onChangeCenter={vi.fn()}
-        onChangeRoom={vi.fn()}
-        onChangeDesk={vi.fn()}
         onChangeRoomTheme={vi.fn()}
-        onChangeDeskTheme={vi.fn()}
       />,
     );
 

@@ -258,8 +258,7 @@ export function LocalAgentWorkbench({ projectRoot, agentId, agent, record, agent
   const coldAuth = launch.availability?.providers.find(p => p.providerId === selectedModel?.provider);
   const checkCode = launch.check?.status === 'blocked' ? launch.check.code : null;
   const checkReason = !automatic && launch.check?.status === 'blocked' && launch.check.providerId === selectedModel?.provider ? launch.check.code : null;
-  const autoBlocked = automatic && (['auto_route_models_required', 'auto_route_invalid', 'jev_key_required', 'jev_key_rejected'].includes(checkCode ?? '')
-    || (!jev.loading && !jev.failed && !jev.settings?.ready));
+  const autoBlocked = automatic && ['auto_route_models_required', 'auto_route_invalid'].includes(checkCode ?? '');
   const modelRequired = !connected && launch.configurationLoaded && (!selectedModel || autoBlocked);
   const modelUnavailable = !connected && !!selectedModel && checkCode === 'model_not_found';
   const signedOut = checkReason === 'provider_not_signed_in';

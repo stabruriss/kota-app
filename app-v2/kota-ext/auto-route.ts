@@ -5,8 +5,8 @@ import { loadPuppeteerPrompts } from './puppeteer-prompts.ts';
 import {
   AUTO_ROUTE_COMMAND, AUTO_ROUTE_FLAG, AUTO_ROUTE_MODEL, AUTO_ROUTE_PROVIDER, FAILED_SELECTION_ENTRY, JEV_MODELS, JEV_TIMEOUT_MS,
   ROUTE_CODEC, ROUTE_ERROR_TEXT, RouteError, chars, decideModel, isObject, jevContext, markJevRejected, NEW_MESSAGE_CHARS, routingHistory,
-  parseGroup, previousReply, readJevCredential, routingCandidate,
-  type JevCredential, type Message, type Group, type Physical, type RouteErrorCode, type RouteState,
+  parseRoute, previousReply, readJevState, routingCandidate,
+  type JevCredential, type JevState, type Message, type Group, type Physical, type Route, type RouteErrorCode, type RouteState,
 } from './auto-route-core.ts';
 
 function ownedRoot(): string | undefined {
@@ -21,10 +21,11 @@ export interface AutoRouteDependencies { root?: () => string | undefined; timeou
 export function registerAutoRoute(pi: ExtensionAPI, dependencies: AutoRouteDependencies = {}) {
   const root = dependencies.root ?? ownedRoot;
   const timeoutMs = dependencies.timeoutMs ?? JEV_TIMEOUT_MS;
-  let commandGroup: Group | undefined;
+  let commandRoute: Route | undefined;
   let turn: RouteState | undefined;
   let physicalFailure = false;
-  const currentGroup = () => commandGroup ?? parseGroup(pi.getFlag(AUTO_ROUTE_FLAG));
+  const currentRoute = () => commandRoute ?? parseRoute(pi.getFlag(AUTO_ROUTE_FLAG));
+  const currentGroup = () => currentRoute()?.group;
   const notify = (ctx: ExtensionContext, body: Record<string, unknown>) => {
     try { ctx.ui.notify(ROUTE_CODEC + JSON.stringify({ schema: 1, ...body }), 'info'); }
     catch { /* Routing never depends on workbench projection. */ }
@@ -105,9 +106,13 @@ export function registerAutoRoute(pi: ExtensionAPI, dependencies: AutoRouteDepen
     const snapshot = currentGroup();
     if (!snapshot) return fail(ctx, 'route_empty', ROUTE_ERROR_TEXT.route_empty);
     const location = root();
-    let credential: JevCredential | undefined;
-    try { credential = location ? readJevCredential(location) : undefined; } catch { credential = undefined; }
-    if (!credential || !location) return fail(ctx, 'jev_auth', ROUTE_ERROR_TEXT.jev_auth);
+    let jev: JevState | undefined;
+    try { jev = location ? readJevState(location) : undefined; } catch { jev = undefined; }
+    // No Jev key at all means Auto is off: the default model, with no Jev request. A rejected key,
+    // or a store that cannot be read, still fails the turn: Auto was turned on.
+    if (location && jev?.status === 'none') return withoutJev(ctx, context, inputs, snapshot);
+    if (!location || jev?.status !== 'verified') return fail(ctx, 'jev_auth', ROUTE_ERROR_TEXT.jev_auth);
+    const credential = jev.credential;
     const current = context.current && snapshot.models.some(m => m.id === context.current!.selectedModel)
       ? context.current.selectedModel : undefined;
     const loaded = loadPuppeteerPrompts(location);
@@ -128,17 +133,25 @@ export function registerAutoRoute(pi: ExtensionAPI, dependencies: AutoRouteDepen
     return dispatch(ctx, { v: 3, switchId: context.boundary, selectedModel, routeModel: selectedModel, fallback: false, snapshot,
       thinkingLevel, inputIds: inputs.map(input => input.id) });
   }
-  /** The composer named a model of this group: no Jev, and it becomes the current model like a Jev choice. */
+  /** The agent's saved manual choice: no Jev, for every input, and it becomes the current model like a Jev choice. */
   function manual(ctx: ExtensionContext, context: ReturnType<typeof routingHistory>, inputs: Array<{ id: string }>,
     snapshot: Group, id: string) {
     const selected = snapshot.models.find(model => model.id === id)!;
     const physical = ctx.modelRegistry.find(selected.providerId, selected.modelId);
     const thinkingLevel = physical ? clampThinkingLevel(physical, selected.thinkingLevel as never) : selected.thinkingLevel;
-    // Same event shape as a Jev selection; the candidate is the composer's choice, with no Jev probability behind it.
-    notify(ctx, { event: 'selection', outcome: 'manual', selected: { provider: selected.providerId, model: selected.modelId, thinkingLevel },
-      candidate: { routeModel: id, provider: selected.providerId, model: selected.modelId, probability: 1 }, threshold: snapshot.threshold });
+    // Same event shape as a Jev selection, with no Jev probability behind it. Logged only when the
+    // model changes, so a busy agent's repeated choice does not push Jev rows out of the short log.
+    if (context.current?.selectedModel !== id) {
+      notify(ctx, { event: 'selection', outcome: 'manual', selected: { provider: selected.providerId, model: selected.modelId, thinkingLevel },
+        candidate: { routeModel: id, provider: selected.providerId, model: selected.modelId, probability: 1 }, threshold: snapshot.threshold });
+    }
     return dispatch(ctx, { v: 3, switchId: context.boundary, selectedModel: id, routeModel: id, fallback: false, snapshot,
       thinkingLevel, inputIds: inputs.map(input => input.id) });
+  }
+  /** No Jev key: Auto cannot be on, so every input uses the group's default model. Nothing is logged. */
+  function withoutJev(ctx: ExtensionContext, context: ReturnType<typeof routingHistory>, inputs: Array<{ id: string }>, snapshot: Group) {
+    return dispatch(ctx, { v: 3, switchId: context.boundary, selectedModel: snapshot.defaultModel, routeModel: snapshot.defaultModel,
+      fallback: false, snapshot, inputIds: inputs.map(input => input.id) });
   }
   function retry(request: { failed?: { model: Physical; thinkingLevel?: string } }, ctx: ExtensionContext) {
     // Missing failed means routing itself failed. Never reinterpret it as a fresh input.
@@ -153,18 +166,20 @@ export function registerAutoRoute(pi: ExtensionAPI, dependencies: AutoRouteDepen
     // request.previous can still be the preceding input's model. The branch choice wins.
     const context = history(ctx);
     if (context.current) return dispatch(ctx, context.current, false);
-    const snapshot = currentGroup();
-    if (!snapshot) return fail(ctx, 'route_empty', ROUTE_ERROR_TEXT.route_empty);
-    return dispatch(ctx, { v: 3, switchId: context.boundary, selectedModel: snapshot.defaultModel, routeModel: snapshot.defaultModel,
-      fallback: false, snapshot, inputIds: [] }, false);
+    const route = currentRoute();
+    if (!route) return fail(ctx, 'route_empty', ROUTE_ERROR_TEXT.route_empty);
+    const id = route.manual ?? route.group.defaultModel;
+    return dispatch(ctx, { v: 3, switchId: context.boundary, selectedModel: id, routeModel: id,
+      fallback: false, snapshot: route.group, inputIds: [] }, false);
   }
-  pi.registerFlag(AUTO_ROUTE_FLAG, { description: 'Kota Auto String model group (JSON).', type: 'string' });
+  pi.registerFlag(AUTO_ROUTE_FLAG, { description: 'Kota Auto String model group and manual choice (JSON).', type: 'string' });
   pi.registerCommand(AUTO_ROUTE_COMMAND, {
-    description: 'Update the Kota Auto String model group.',
+    description: 'Update the Kota Auto String model group and manual choice.',
     handler: async raw => {
-      const group = parseGroup(raw);
-      if (!group) throw new Error('kota-auto-route-failed code=invalid');
-      commandGroup = group;
+      // Group and choice arrive together, so no input is routed with one and not the other.
+      const route = parseRoute(raw);
+      if (!route) throw new Error('kota-auto-route-failed code=invalid');
+      commandRoute = route;
     },
   });
   pi.registerVirtualModel<RouteState>({
@@ -175,10 +190,10 @@ export function registerAutoRoute(pi: ExtensionAPI, dependencies: AutoRouteDepen
       const context = history(ctx);
       const fresh = context.inputs.filter(input => !context.choiceFor(input.id));
       if (fresh.length) {
-        // A batch follows its latest input: an override there wins, otherwise Jev decides for the whole batch.
-        const override = fresh.at(-1)!.routeModel;
-        const snapshot = currentGroup();
-        if (override && snapshot?.models.some(model => model.id === override)) return manual(ctx, context, fresh, snapshot, override);
+        // Every input, whatever its source, follows the agent's saved manual choice; otherwise Jev
+        // decides for the whole batch, or without a Jev key the default model applies.
+        const route = currentRoute();
+        if (route?.manual) return manual(ctx, context, fresh, route.group, route.manual);
         return decide(request as never, ctx, context, fresh);
       }
       // A repeated delivery retains its original selection, even if another input or group edit

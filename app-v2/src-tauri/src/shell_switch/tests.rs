@@ -77,7 +77,7 @@ fn actual_save_and_reopen_keep_applied_shell_ghost_and_session_until_start() {
         name_fields: None,
         model: "default".into(),
         effort: None,
-        auto_route: None,
+        auto_route: None, enable_auto_string: false,
         avatar_id: None,
         skills: Vec::new(),
         ghost: "Incarnation Ghost.".into(),
@@ -124,7 +124,7 @@ fn a_legacy_default_local_agent_can_save_identity_ghost_and_skills_without_pi() 
         shell_revision: Some(crate::puppeteer_setup::revision(Some(&fs::read(f.cwd.join("SHELL.yaml")).unwrap()))),
         agent_id: "agent-fixture73".into(), project_root: Some(path_string(&f.root)),
         provider: Some("kota-local".into()), display_name: name.into(), name_fields: None,
-        model: "default".into(), effort: None, auto_route: None, avatar_id: None, skills, ghost: ghost.into(),
+        model: "default".into(), effort: None, auto_route: None, enable_auto_string: false, avatar_id: None, skills, ghost: ghost.into(),
     };
     // This uses the ordinary save entry point, with no Backend, helper or App.
     // Missing credentials/defaults cannot obstruct these non-SHELL edits.
@@ -150,7 +150,7 @@ fn changing_a_terminal_shell_to_local_requires_a_concrete_model_and_thinking_bef
         shell_revision: Some(crate::puppeteer_setup::revision(Some(&fs::read(f.cwd.join("SHELL.yaml")).unwrap()))),
         agent_id: "agent-fixture73".into(), project_root: Some(path_string(&f.root)), provider: Some("kota-local".into()),
         display_name: "Tester".into(), name_fields: None, model: model.into(), effort: effort.map(str::to_owned),
-        auto_route: None, avatar_id: None, skills: vec![], ghost: "Incarnation Ghost.".into(),
+        auto_route: None, enable_auto_string: false, avatar_id: None, skills: vec![], ghost: "Incarnation Ghost.".into(),
     };
     for (model, effort, expected) in [("default", None, "model_required"), ("fable/plain", None, "thinking_invalid"), ("fable/plain", Some("bogus"), "thinking_invalid")] {
         assert_eq!(save_project_agent_detail(&manager, request(model, effort)).err().unwrap(), expected);
@@ -608,7 +608,7 @@ fn switching_a_local_agent_with_an_auto_route_pair_to_another_provider_writes_th
         shell_revision: Some(crate::puppeteer_setup::revision(Some(&fs::read(f.cwd.join("SHELL.yaml")).unwrap()))),
         agent_id: "agent-fixture73".into(), project_root: Some(path_string(&f.root)), provider: Some(provider.into()),
         display_name: "Tester".into(), name_fields: None, model: "default".into(), effort: None,
-        auto_route: None, avatar_id: None, skills: Vec::new(), ghost: "Incarnation Ghost.".into(),
+        auto_route: None, enable_auto_string: false, avatar_id: None, skills: Vec::new(), ghost: "Incarnation Ghost.".into(),
     }).unwrap();
     for provider in ["codex", "claude"] {
         let detail = save(&carrying, provider);
@@ -628,6 +628,29 @@ fn switching_a_local_agent_with_an_auto_route_pair_to_another_provider_writes_th
 }
 
 #[test]
+fn offline_string_apply_clears_a_matching_manual_choice_only_when_requested() {
+    let f = Fixture::new();
+    let manager = IntegrationManager::default();
+    let group = crate::local_rpc::auto_route::fixture_group();
+    let manual = crate::local_rpc::auto_route::ShellManual::of(&group, "model-2");
+    let shell = ShellYaml { provider: Some("kota-local".into()), model: Some("kota/auto".into()),
+        effort: Some("off".into()), auto_route: Some((&group).into()), auto_route_manual: manual.clone(), ..Default::default() };
+    let path = f.cwd.join("SHELL.yaml");
+    fs::write(&path, compile_shell_yaml_text(&shell)).unwrap();
+    for enable_auto_string in [false, true] {
+        save_project_agent_detail(&manager, ProjectAgentSaveRequest {
+            shell_revision: Some(crate::puppeteer_setup::revision(Some(&fs::read(&path).unwrap()))),
+            agent_id: "agent-fixture73".into(), project_root: Some(path_string(&f.root)), provider: Some("kota-local".into()),
+            display_name: "Tester".into(), name_fields: None, model: "kota/auto".into(), effort: Some("off".into()),
+            auto_route: Some(group.clone()), enable_auto_string, avatar_id: None, skills: vec![], ghost: "Incarnation Ghost.".into(),
+        }).unwrap();
+        let after = parse_shell_yaml(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(after.auto_route, shell.auto_route);
+        assert_eq!(after.auto_route_manual, if enable_auto_string { None } else { manual.clone() });
+    }
+}
+
+#[test]
 fn a_local_agent_keeps_its_auto_route_pair_when_a_concrete_model_is_saved() {
     let f = Fixture::new();
     let mut group = crate::local_rpc::auto_route::fixture_group();
@@ -639,7 +662,7 @@ fn a_local_agent_keeps_its_auto_route_pair_when_a_concrete_model_is_saved() {
         shell_revision: Some(crate::puppeteer_setup::revision(Some(&fs::read(f.cwd.join("SHELL.yaml")).unwrap()))),
         agent_id: "agent-fixture73".into(), project_root: Some(path_string(&f.root)), provider: Some("kota-local".into()),
         display_name: "Tester".into(), name_fields: None, model: "fable/plain".into(), effort: Some("high".into()),
-        auto_route: None, avatar_id: None, skills: Vec::new(), ghost: "Incarnation Ghost.".into(),
+        auto_route: None, enable_auto_string: false, avatar_id: None, skills: Vec::new(), ghost: "Incarnation Ghost.".into(),
     }).unwrap();
     let pair = saved.auto_route.expect("the pair stays for the next switch back");
     assert_eq!(pair, group);
@@ -660,7 +683,7 @@ fn local_profile_rejects_a_stale_raw_shell_before_identity_skills_or_ghost_write
     let request = ProjectAgentSaveRequest {
         agent_id: "agent-fixture73".into(), project_root: Some(path_string(&f.root)), provider: Some("kota-local".into()),
         display_name: "Renamed".into(), name_fields: None, model: "default".into(), effort: None,
-        auto_route: None, avatar_id: None, skills: vec!["new-skill".into()], ghost: "Changed ghost".into(),
+        auto_route: None, enable_auto_string: false, avatar_id: None, skills: vec!["new-skill".into()], ghost: "Changed ghost".into(),
         shell_revision: Some(crate::puppeteer_setup::revision(Some(&before))),
     };
     assert_eq!(save_project_agent_detail(&manager, request).err().unwrap(), "local_config_changed");

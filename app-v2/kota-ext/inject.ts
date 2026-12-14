@@ -15,7 +15,8 @@ export interface InjectionDetails {
   private: boolean;
   sourceActorId?: string;
   sourceIntent?: string;
-  /** Composer override of the target's Auto String: a RouteModel id, read by the router. */
+  /** Retired per-message String override. Inputs queued by older composers still carry it, so it is
+   * accepted and validated; the router no longer reads it (the agent's saved manual choice applies). */
   routeModel?: string;
 }
 export interface InjectionEnvelope {

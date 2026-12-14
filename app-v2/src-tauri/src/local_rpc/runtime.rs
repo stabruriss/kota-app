@@ -541,14 +541,14 @@ impl Owner {
                 }
             },
             Control::Rpc(request, reply) if request["type"] == "kota_auto_route" => {
-                // Only a validated model group travels as extension JSON; no other field passes.
-                let group = serde_json::from_value::<super::auto_route::Group>(request["group"].clone()).ok()
-                    .filter(|group| group.validate().is_ok());
-                let Some(group) = group else {
+                // Only a validated group and a manual card of that group travel as extension JSON; no other field passes.
+                let route = serde_json::from_value::<super::auto_route::Route>(request["route"].clone()).ok()
+                    .filter(|route| route.validate().is_ok());
+                let Some(route) = route else {
                     let _ = reply.send(Err("invalid Auto String group".into()));
                     return Ok(());
                 };
-                self.send(json!({"type":"prompt","message":format!("/kota-auto-route {}", group.launch_json())}),
+                self.send(json!({"type":"prompt","message":format!("/kota-auto-route {}", route.launch_json())}),
                     Purpose::External { kind:"kota_auto_route".into(), model:None, reply })?;
             },
             Control::Rpc(request, reply) => {

@@ -60,7 +60,7 @@ mod tests {
             assert!(args.windows(2).any(|args| args == pair));
         }
         assert!(!args.iter().any(|arg| arg.starts_with("--kota-auto-route")));
-        let group = super::super::auto_route::fixture_group().launch_json();
+        let group = super::super::auto_route::Route { group:super::super::auto_route::fixture_group(), manual:Some("model-2".into()) }.launch_json();
         let pair = group.as_str();
         let routed = arguments(Path::new("/workspace"),Path::new("/app/kota-ext/index.ts"),Path::new("/sessions"),"session",Some("kota/auto"),Some("off"),Some(pair));
         assert_eq!(routed.last().cloned(), Some(format!("--kota-auto-route={pair}")));

@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
-  decideModel, routingHistory, FAILED_SELECTION_ENTRY, jevContext, markJevRejected, newMessageText, parseGroup, previousReply, readJevCredential,
+  decideModel, routingHistory, FAILED_SELECTION_ENTRY, jevContext, markJevRejected, newMessageText, parseGroup, parseRoute, previousReply, readJevState,
   JEV_INSTRUCTIONS, DEFAULT_INTENTS, DEFAULT_THRESHOLD, NEW_MESSAGE_CHARS,
 } from '../auto-route-core.ts';
 
@@ -74,26 +74,35 @@ test('strict per-group threshold: first defaults, later keeps current; confidenc
   assert.equal(decideModel(answer(0.6),'removed',g),'model-2');
 });
 
-test('a rejected marker applies only to the key it names, and owned files must be regular', async t => {
+test('the Jev store reads as none, rejected or verified for the selected channel; a damaged store or owned file throws', async t => {
   const root = await mkdtemp(join(tmpdir(), 'kota-route-core-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'jev'));
-  assert.equal(readJevCredential(root), undefined);
-  const save = (keyId, provider = 'openrouter') => writeFile(join(root, 'jev', 'keys.json'), JSON.stringify({ schema: 1, provider, keys: { [provider]: { key: 'fixture-key', keyId } } }));
+  assert.deepEqual(readJevState(root), { status: 'none' });
+  const write = value => writeFile(join(root, 'jev', 'keys.json'), JSON.stringify(value));
+  const save = (keyId, provider = 'openrouter') => write({ schema: 1, provider, keys: { [provider]: { key: 'fixture-key', keyId } } });
   await save('k1');
-  const first = readJevCredential(root);
-  assert.deepEqual(first, { provider: 'openrouter', key: 'fixture-key', keyId: 'k1' });
-  markJevRejected(root, first);
+  const first = readJevState(root);
+  assert.deepEqual(first, { status: 'verified', credential: { provider: 'openrouter', key: 'fixture-key', keyId: 'k1' } });
+  markJevRejected(root, first.credential);
   assert.deepEqual(JSON.parse(await readFile(join(root, 'jev', 'rejected-openrouter.json'), 'utf8')), { schema: 1, keyId: 'k1' });
-  assert.equal(readJevCredential(root), undefined);
+  assert.deepEqual(readJevState(root), { status: 'rejected' });
   await save('k2');
-  assert.equal(readJevCredential(root).keyId, 'k2');
-  await save('k3', 'unknown-channel');
-  assert.equal(readJevCredential(root), undefined);
+  assert.equal(readJevState(root).credential.keyId, 'k2');
+  // A key saved for another channel does not make the selected one ready (Rust jev::status).
+  await write({ schema: 1, provider: 'typesafe', keys: { openrouter: { key: 'fixture-key', keyId: 'k2' } } });
+  assert.deepEqual(readJevState(root), { status: 'none' });
+  for (const damaged of [{ schema: 1, provider: 'unknown-channel', keys: {} }, { schema: 2, provider: 'openrouter', keys: {} },
+    { schema: 1, provider: 'openrouter', keys: { openrouter: { key: '', keyId: 'k' } } }]) {
+    await write(damaged);
+    assert.throws(() => readJevState(root), JSON.stringify(damaged));
+  }
+  await writeFile(join(root, 'jev', 'keys.json'), 'not json');
+  assert.throws(() => readJevState(root));
   await rm(join(root, 'jev', 'keys.json'));
   await writeFile(join(root, 'elsewhere.json'), '{}');
   await symlink(join(root, 'elsewhere.json'), join(root, 'jev', 'keys.json'));
-  assert.throws(() => readJevCredential(root));
+  assert.throws(() => readJevState(root));
 });
 
 test('six complete cards and model-6 default are accepted, seven or missing model-6 are not', () => {
@@ -128,6 +137,16 @@ test('the group from Rust is accepted only whole and well formed, without pair m
   }
 });
 
+test('the route from Rust is the group with an optional manual card of that group, accepted only whole', () => {
+  const g = group();
+  assert.deepEqual(parseRoute(JSON.stringify({ group: g })), { group: g });
+  assert.deepEqual(parseRoute({ group: g, manual: 'model-2' }), { group: g, manual: 'model-2' });
+  for (const bad of ['not json', g, {}, { group: g, manual: 'model-3' }, { group: g, manual: null }, { group: g, manual: 2 },
+    { group: g, extra: 1 }, { group: { ...g, defaultModel: 'missing' } }]) {
+    assert.equal(parseRoute(bad), undefined, JSON.stringify(bad));
+  }
+});
+
 const selection = (inputIds = ['kota:first#agent'], switchId = 'auto-boundary') => ({
   v: 3, switchId, selectedModel: 'model-1', routeModel: 'model-1', fallback: false, snapshot: group(), inputIds, thinkingLevel: 'off',
 });
@@ -142,12 +161,12 @@ test('delivery identity survives requeue and differs for identical text with a d
   assert.equal(history.choiceFor(history.inputs[1].id), undefined);
   assert.deepEqual(history.inputs.map(i => i.text), ['identical text', 'identical text']);
 });
-test('fresh Kota inputs carry the composer routeModel; inputs without one and Pi user messages carry none', () => {
+test('fresh inputs are only identity and text: a retired routeModel on an old Kota entry is not read', () => {
   const routed = { ...delivery('entry-2', 'second#agent'), details: { kotaId: 'second#agent', routeModel: 'model-2' } };
   const h = routingHistory([switchEntry, delivery('entry-1', 'first#agent'), routed,
     { type: 'message', id: 'pi-entry', message: user('typed in Pi') }]);
-  assert.deepEqual(h.inputs.map(i => [i.id, i.routeModel]),
-    [['kota:first#agent', undefined], ['kota:second#agent', 'model-2'], ['pi:pi-entry', undefined]]);
+  assert.deepEqual(h.inputs, [{ id: 'kota:first#agent', text: 'identical text' }, { id: 'kota:second#agent', text: 'identical text' },
+    { id: 'pi:pi-entry', text: 'typed in Pi' }]);
 });
 test('a restarted direct call finds the frozen branch choice despite older replies, summaries or later group edits', () => {
   const state = selection();

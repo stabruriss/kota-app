@@ -128,7 +128,7 @@ describe('String owner save behavior', () => {
     expect(screen.getByText('Saved automatically.')).toBeVisible();
   });
   it.each([
-    ['jev_key_rejected', 'Jev key rejected. Update it in Puppeteer.'],
+    ['thinking_invalid', 'Choose a supported thinking level for this model.'],
     ['auto_route_invalid', 'Auto String settings are incomplete or invalid.'],
   ])('keeps the old model on %s and shows the controlled error without raw exception data', async (code, message) => {
     const save = vi.fn().mockRejectedValue({ code, secret: 'DO_NOT_RENDER' });
@@ -145,9 +145,9 @@ describe('String owner save behavior', () => {
     const view = render(<Harness save={save} />); await edit();
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
     view.rerender(<Harness ownerKey="silver" save={save} />);
-    await act(async () => { reject({ code: 'jev_key_rejected' }); });
+    await act(async () => { reject({ code: 'auto_route_invalid' }); });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.queryByText('Jev key rejected. Update it in Puppeteer.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Auto String settings are incomplete or invalid.')).not.toBeInTheDocument();
   });
   it('does not put a Jev read error under an ordinary selected model, and keeps ordinary choices usable', async () => {
     render(<StringLocalModelPicker ownerKey="fixture" owner="Copper" surface="hero" model="openai/sol" catalog={catalog}
@@ -155,7 +155,7 @@ describe('String owner save behavior', () => {
       onOpen={vi.fn()} onJevSettings={vi.fn()} />);
     expect(screen.queryByText('Jev settings unavailable. Retry in Puppeteer.')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Local model' }));
-    expect(screen.getByRole('option', { name: /Auto String/ })).toBeDisabled();
+    expect(screen.getByRole('option', { name: /Auto String/ })).toBeEnabled();
     expect(within(screen.getByRole('listbox')).getByRole('option', { name: /Sol OpenAI/ })).toBeEnabled();
     expect(screen.getByText('Jev settings unavailable. Retry in Puppeteer.')).toBeVisible();
   });

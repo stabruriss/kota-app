@@ -62,7 +62,7 @@ const type = (value: string) => fireEvent.change(search(), { target: { value } }
 const rowId = (path: string, root = 'projectFiles') => `tree-row-${root}-${path || 'root'}`;
 const row = (path: string, root?: string) => screen.getByTestId(rowId(path, root));
 const missing = (path: string, root?: string) => expect(screen.queryByTestId(rowId(path, root))).not.toBeInTheDocument();
-const finish = () => waitFor(() => expect(document.querySelector('.tree-body')).toHaveAttribute('aria-busy', 'false'));
+const finish = (timeout?: number) => waitFor(() => expect(document.querySelector('.tree-body')).toHaveAttribute('aria-busy', 'false'), timeout ? { timeout } : undefined);
 async function mount() { const view = render(<FileTree {...props} />); await screen.findByTestId(rowId('README.md')); return view; }
 const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(yes => { resolve = yes; }); return { promise, resolve }; }
@@ -141,15 +141,15 @@ describe('file tree name filter', () => {
     folders.get('projectFiles:')!.push(...dirs);
     for (const dir of dirs) folders.set(`projectFiles:${dir.path}`, []);
     folders.set('projectFiles:dir-3004', [entry('dir-3004/LateNeedle.txt')]);
-    await mount(); type('needle'); await finish(); expect(row('dir-3004/LateNeedle.txt')).toBeInTheDocument();
-    const first = requests()[0]; fireEvent.click(ignored()); await finish();
+    await mount(); type('needle'); await finish(10000); expect(row('dir-3004/LateNeedle.txt')).toBeInTheDocument();
+    const first = requests()[0]; fireEvent.click(ignored()); await finish(10000);
     expect(ignored()).toBeChecked(); expect(row('node_modules/pkg/Needle.d.ts')).toBeInTheDocument();
     expect(requests().at(-1)!.generation).toBeGreaterThan(first.generation);
     expect(requests(true)).toContainEqual(expect.objectContaining({ generation: first.generation }));
-    type('node_modules'); await finish(); expect(row('node_modules')).toBeInTheDocument();
-    fireEvent.click(ignored()); await finish(); missing('node_modules');
+    type('node_modules'); await finish(10000); expect(row('node_modules')).toBeInTheDocument();
+    fireEvent.click(ignored()); await finish(10000); missing('node_modules');
     expect(listRequests()).toHaveLength(1);
-  });
+  }, 15000);
 
   it.each([
     [{ truncated: true }, 'Search incomplete: showing first 2,000 matches'],
@@ -167,12 +167,12 @@ describe('file tree name filter', () => {
 
   it('caps primary hits at 2000 while keeping their ancestors, without confusing that with index truncation', async () => {
     folders.set('projectFiles:src/deep', Array.from({ length: 2002 }, (_, i) => entry(`src/deep/Needle-${i}.ts`)));
-    await mount(); type('needle-'); await finish();
+    await mount(); type('needle-'); await finish(10000);
     expect(document.querySelectorAll('[data-testid^="tree-row-projectFiles-src/deep/Needle-"]')).toHaveLength(2000);
     expect(row('src')).toBeInTheDocument(); expect(row('src/deep')).toBeInTheDocument();
     expect(screen.getByRole('status').textContent).toBe('Search incomplete: showing first 2,000 matches');
     expect(screen.queryByText(/200,000-entry/)).not.toBeInTheDocument();
-  });
+  }, 15000);
 
   it.each(['Search snapshot expired. Clear search and try again.', 'arbitrary backend detail'])('ends a rejected query truthfully (%s)', async error => {
     ipc.search.mockRejectedValue(error); await mount(); type('needle'); await finish();

@@ -495,8 +495,8 @@ describe('project room search', () => {
 
 const stageProps: ComponentProps<typeof Stage> = {
   sceneKey: 'conversation', liveAgents: new Set(), tableSlots: [], targetAgent: null,
-  centerpiece: 'fire', roomColor: '#222', deskColor: '#333', roomTheme: 'classic', deskTheme: 'warm',
-  onOpenAgent: () => {}, onChangeCenter: () => {}, onChangeRoom: () => {}, onChangeDesk: () => {}, onChangeRoomTheme: () => {}, onChangeDeskTheme: () => {},
+  centerpiece: 'fire', roomTheme: 'classic',
+  onOpenAgent: () => {}, onChangeCenter: () => {}, onChangeRoomTheme: () => {},
 };
 it('Stage owns search outside room mounting; project changes close it, discard old responses, and do not reopen on return', async () => {
   vi.useRealTimers();

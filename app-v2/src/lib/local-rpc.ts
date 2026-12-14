@@ -37,8 +37,6 @@ export interface LocalComposerInput {
   private: boolean;
   text: string;
   soulInput?: SoulInput;
-  /** A RouteModel id while the composer overrides the target's Auto String; omitted means Auto. */
-  routeModel?: string;
 }
 export interface LocalDiscovery {
   installed: boolean;
@@ -64,9 +62,11 @@ export const controlLocal = (agentId: string, request: Record<string, unknown>) 
 export type LocalLaunchCheck = { status: 'ok' } | { status: 'blocked'; code: string; providerId?: string };
 export const checkLocalLaunch = (projectRoot: string, agentId: string) =>
   invoke<LocalLaunchCheck>('local_rpc_launch_check', { projectRoot, agentId });
-export const setOfflineLocalModel = (projectRoot: string, agentId: string, provider: string, modelId: string, autoRoute?: AutoRouteGroup) =>
-  invoke<{ provider: string; modelId: string; thinkingLevel: string; autoRoute?: AutoRouteGroup }>('local_rpc_control', {
-    agentId, request: { type: 'set_model', projectRoot, provider, modelId, ...(autoRoute ? { autoRoute } : {}) },
+/** `manual`: the String model every input uses, `null` for Auto, absent to keep the saved choice. */
+export const setOfflineLocalModel = (projectRoot: string, agentId: string, provider: string, modelId: string, autoRoute?: AutoRouteGroup,
+  manual?: string | null) =>
+  invoke<{ provider: string; modelId: string; thinkingLevel: string; autoRoute?: AutoRouteGroup; manual?: string }>('local_rpc_control', {
+    agentId, request: { type: 'set_model', projectRoot, provider, modelId, ...(autoRoute ? { autoRoute } : {}), ...(manual !== undefined ? { manual } : {}) },
   });
 export const onLocalNotice = (agentId: string, callback: (notice: LocalNotice) => void) =>
   listen<LocalNotice>(`local-rpc://agent/${agentId}/notice`, (event) => callback(event.payload));

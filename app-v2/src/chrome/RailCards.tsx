@@ -135,7 +135,7 @@ export function RailCard({ id, children }: RailCardProps) {
   );
 }
 
-/** Rendered inside a card by content that needs more than the common height, for as long as it is there. */
+/** Rendered inside content that makes its card taller, for as long as it is there: the cards below slide instead of jumping. */
 export function RailCardGrows() {
   const grow = useContext(GrowContext);
   useLayoutEffect(() => grow?.(), [grow]);

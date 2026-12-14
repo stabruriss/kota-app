@@ -129,7 +129,6 @@ fn detail_holds_no_metadata_lock_over_rpc_and_never_writes_after_replacement() {
 #[test]
 fn same_auto_selection_sends_the_complete_updated_group_without_reselecting_the_model() {
     let f=Fixture::new();
-    local_rpc::jev::save_key_with(&f.auth.backend,"fixture","openrouter","fixture-only",|_,_,_,_|Ok("verified")).unwrap();
     let group=local_rpc::auto_route::fixture_group();
     let first=json!({"type":"set_model","provider":"kota","modelId":"auto","autoRoute":group,"shellRevision":f.revision()});
     f.apply(first).unwrap();
@@ -141,6 +140,57 @@ fn same_auto_selection_sends_the_complete_updated_group_without_reselecting_the_
     let prompts:Vec<_>=f.commands().into_iter().filter(|r|r["type"]=="prompt").collect();
     assert_eq!(prompts.len(),1);assert!(prompts[0]["message"].as_str().unwrap().contains("Next-input updated intent"));
     assert_eq!(crate::parse_shell_yaml(&f.shell()).unwrap().auto_route.unwrap().group(),next);
+}
+
+#[test]
+fn detail_can_enable_auto_for_an_unchanged_group_without_reselecting_the_model() {
+    let f = Fixture::new();
+    let group = local_rpc::auto_route::fixture_group();
+    f.apply(json!({"type":"set_model","provider":"kota","modelId":"auto","autoRoute":group,
+        "manual":"model-2","shellRevision":f.revision()})).unwrap();
+    let shell = crate::parse_shell_yaml(&f.shell()).unwrap();
+    assert!(shell.auto_route_manual.is_some());
+    let mut request: crate::ProjectAgentSaveRequest = serde_json::from_value(json!({
+        "agentId":"agent-config","provider":"kota-local","model":"kota/auto","effort":"off",
+        "autoRoute":group,"displayName":"Fixture","ghost":"","shellRevision":f.revision(),"enableAutoString":true
+    })).unwrap();
+    let selection = crate::local_detail_selection_request(&shell, &request).unwrap().unwrap();
+    request.enable_auto_string = false;
+    assert!(crate::local_detail_selection_request(&shell, &request).unwrap().is_none());
+    fs::write(f.root.join("requests.jsonl"), "").unwrap();
+    f.apply(selection).unwrap().unwrap();
+    let commands = f.commands();
+    assert!(!commands.iter().any(|r| r["type"] == "set_model"));
+    let update = commands.iter().find(|r| r["type"] == "prompt").unwrap();
+    let sent: local_rpc::auto_route::Route = serde_json::from_str(
+        update["message"].as_str().unwrap().strip_prefix("/kota-auto-route ").unwrap()).unwrap();
+    assert_eq!(sent, local_rpc::auto_route::Route { group, manual: None });
+    assert!(!f.shell().contains("auto-route-manual"));
+}
+
+#[test]
+fn a_composer_manual_choice_reaches_the_live_router_with_its_group_and_is_saved() {
+    let f=Fixture::new();
+    let group=local_rpc::auto_route::fixture_group();
+    f.apply(json!({"type":"set_model","provider":"kota","modelId":"auto","autoRoute":group,"shellRevision":f.revision()})).unwrap();
+    fs::write(f.root.join("requests.jsonl"),"").unwrap();
+    let scope=f.runtime.snapshot().scope;
+    let result=f.registry.local_workbench_control(&scope,json!({"type":"set_model","provider":"kota","modelId":"auto","manual":"model-2"})).unwrap();
+    assert_eq!((result["autoRoute"].clone(),result["manual"].clone()),(json!(group),json!("model-2")));
+    // One command carries both, and the selected model is not re-selected: the current turn keeps its model.
+    let commands=f.commands();
+    assert!(!commands.iter().any(|r|r["type"]=="set_model"));
+    let prompts:Vec<_>=commands.iter().filter(|r|r["type"]=="prompt").collect();
+    assert_eq!(prompts.len(),1);
+    let sent:local_rpc::auto_route::Route=serde_json::from_str(prompts[0]["message"].as_str().unwrap().strip_prefix("/kota-auto-route ").unwrap()).unwrap();
+    assert_eq!(sent,local_rpc::auto_route::Route{group:group.clone(),manual:Some("model-2".into())});
+    let shell=crate::parse_shell_yaml(&f.shell()).unwrap();
+    assert_eq!(shell.auto_route_manual,local_rpc::auto_route::ShellManual::of(&group,"model-2"));
+    // Opening the profile page rewrites SHELL.yaml whole; the choice survives it.
+    assert!(crate::compile_shell_yaml_text(&shell).contains("auto-route-manual:\n  model: \"fable/plain\"\n  effort: \"off\""));
+    assert_eq!(crate::parse_shell_yaml(&crate::compile_shell_yaml_text(&shell)).unwrap().auto_route_manual,shell.auto_route_manual);
+    f.registry.local_workbench_control(&scope,json!({"type":"set_model","provider":"kota","modelId":"auto","manual":null})).unwrap();
+    assert!(!f.shell().contains("auto-route-manual"));
 }
 
 #[test]

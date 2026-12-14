@@ -484,25 +484,6 @@ body::before {
   background-color: #0E0F10;
   isolation: isolate;
 }
-.stage::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse at 50% 58%, rgba(9,10,11,0.06), rgba(5,6,7,0.58) 72%),
-    linear-gradient(180deg, rgba(15,16,18,0.10), rgba(5,6,7,0.40)),
-    var(--room-background, url('../assets/tavern/optimized/rooms/classic.webp')) center / cover no-repeat;
-  opacity: 0.9;
-}
-.stage.room-theme-classic { --room-background: url('../assets/tavern/optimized/rooms/classic.webp'); }
-.stage.room-theme-study { --room-background: url('../assets/tavern/optimized/rooms/study.webp'); }
-.stage.room-theme-workshop { --room-background: url('../assets/tavern/optimized/rooms/workshop.webp'); }
-.stage.room-theme-observatory { --room-background: url('../assets/tavern/optimized/rooms/observatory.webp'); }
-.stage.room-theme-dark { --room-background: linear-gradient(180deg, #0E0F10 0%, #1E2023 54%, #070809 100%); }
-.stage.room-theme-light { --room-background: linear-gradient(180deg, #D7D8D6 0%, #A3A6AA 54%, #5F646B 100%); }
-
 /* Scene-setting caption & recruit */
 .stage-head {
   display: flex; align-items: center; gap: 12px;
@@ -610,19 +591,8 @@ body::before {
 }
 .strip-toggle:hover { color: var(--brass-hi); border-color: var(--border-hi); }
 
-/* ═══════════════ ROUND TABLE ═══════════════ */
-.rt-stage {
-  flex: 1; position: relative; min-height: 0;
-  display: flex; align-items: center; justify-content: center;
-  overflow: hidden;
-  z-index: 2;
-}
-.rt-stage::before {
-  content: '';
-  position: absolute; inset: 0;
-  background: radial-gradient(ellipse 60% 50% at center 55%, rgba(197,187,170,0.10) 0%, transparent 70%);
-  pointer-events: none;
-}
+/* Calibrated room. The tools overlay this box, so its full dimensions match
+   the calibrator viewport. Keep clipping local to the art and room area. */
 .stage-room-area {
   flex: 1 1 auto;
   min-height: 0;
@@ -632,199 +602,156 @@ body::before {
   overflow: hidden;
   z-index: 2;
 }
-
-/* The whole round-table scene (table + campfire + agent cards) lives in
-   this wrapper so everything shares the same perspective origin. The
-   scene is authored at a fixed 1120×660 and scaled to fit the stage via
-   JS-set --rt-scale. M1.6.3: `flex: 1` so the sibling overflow-strip
-   shares the row width — prevents terminals from being covered by the
-   strip. */
-.rt-scene-fit {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  display: flex; align-items: center; justify-content: center;
-  overflow: visible;
-}
-.rt-scene {
-  position: relative;
-  width: 1120px;
-  height: 660px;
-  flex-shrink: 0;
-  transform: translateY(-72px) scale(var(--rt-scale, 1));
-  transform-origin: center center;
-  display: flex; align-items: center; justify-content: center;
-}
-.rt-desk {
+.room-art {
   position: absolute;
-  left: 50%;
-  top: 450px;
-  width: 820px; height: 340px;
-  transform: translate(-50%, -50%) perspective(1100px) rotateX(58deg);
-  transform-style: preserve-3d;
-  border-radius: 50%;
-  --desk-texture: url('../assets/tavern/optimized/tables/warm.webp');
-  background:
-    radial-gradient(ellipse at 50% 28%, rgba(229,225,216,0.10), transparent 30%),
-    radial-gradient(ellipse at 50% 64%, rgba(0,0,0,0.12), rgba(0,0,0,0.54) 86%),
-    var(--desk-texture) center / cover no-repeat;
-  box-shadow:
-    0 50px 90px -20px rgba(0,0,0,0.85),
-    inset 0 2px rgba(232,220,203,0.06),
-    inset 0 0 140px rgba(0,0,0,0.5);
-  border: 2px solid rgba(218,214,204,0.28);
-}
-.rt-desk.desk-theme-warm { --desk-texture: url('../assets/tavern/optimized/tables/warm.webp'); }
-.rt-desk.desk-theme-walnut { --desk-texture: url('../assets/tavern/optimized/tables/walnut.webp'); }
-.rt-desk.desk-theme-ember { --desk-texture: url('../assets/tavern/optimized/tables/ember.webp'); }
-.rt-desk.desk-theme-terminal { --desk-texture: url('../assets/tavern/optimized/tables/terminal.webp'); }
-.rt-desk.desk-theme-star { --desk-texture: url('../assets/tavern/optimized/tables/star.webp'); }
-.rt-desk.desk-theme-parchment { --desk-texture: url('../assets/tavern/optimized/tables/parchment.webp'); }
-.rt-desk.desk-theme-dark { --desk-texture: linear-gradient(145deg, #111214 0%, #2A2C30 48%, #08090A 100%); }
-.rt-desk.desk-theme-light { --desk-texture: linear-gradient(145deg, #D6D6D2 0%, #96999F 56%, #5A5E64 100%); }
-.rt-desk::after {
-  /* subtle brass-inlay ring at the edge */
-  content: '';
-  position: absolute; inset: 18px;
-  border-radius: 50%;
-  border: 1px dashed rgba(218,214,204,0.20);
+  inset: 0;
+  overflow: hidden;
   pointer-events: none;
 }
-
-/* Hearth hole — sits ON the desk (inherits the 58° tilt). Base 2.4:1
-   aspect matches the desk's 820×340, so the hole's post-tilt silhouette
-   mirrors the desk rather than reading as a rounder-than-desk circle. */
-.rt-hearth {
-  position: absolute;
-  left: 50%; top: 50%;
-  transform: translate(-50%, -50%);
-  width: 60px; height: 25px;              /* ≈30% of prior 200px diameter, 2.4:1 to desk */
-  border-radius: 50%;
-  pointer-events: none;
+/* Both margins share one relief. The first 6px outside the image form a
+   hard bevel, then only the relief fades to the surrounding graphite. */
+.stage-room-area[data-frame="sides"] {
+  --room-edge: 270deg;
+  --room-band: var(--room-gap) 100%;
 }
-.rt-hearth-ring {
-  position: absolute; inset: 0;
-  border-radius: 50%;
+.stage-room-area[data-frame="ends"] {
+  --room-edge: 0deg;
+  --room-band: 100% var(--room-gap);
+}
+.stage-room-area[data-frame] .room-art {
+  --rim: #050709 1px, #577180 1px 2px, #171e24 2px, #13181e 3px,
+    #222c37 3px, #3e4d59 5px, #030508 5px 6px, transparent 6px, var(--bg-base) 96%;
   background:
-    radial-gradient(ellipse at 50% 50%,
-      rgba(8,9,10,0.88)  0%,
-      rgba(17,18,20,0.78) 55%,
-      rgba(20,21,23,0.0)  85%);
-  box-shadow:
-    inset 0 0 0 1px rgba(197,187,170,0.35),
-    inset 0 0 0 2px rgba(0,0,0,0.6),
-    inset 0 0 0 3px rgba(218,214,204,0.22),
-    inset 0 0 18px rgba(0,0,0,0.85);
+    linear-gradient(var(--room-edge), var(--rim)) top left / var(--room-band) no-repeat,
+    linear-gradient(calc(var(--room-edge) + 180deg), var(--rim)) bottom right / var(--room-band) no-repeat,
+    var(--bg-base) url('../assets/tavern/backgrounds/room-relief.svg') center / cover no-repeat;
 }
-/* The slot where the sprite animation mounts. Pulled OUT of .rt-desk's
-   tilted subtree and positioned directly under .rt-scene so the sprite
-   stands up (faces camera) over the hole. `top: 388` anchors the
-   sprite's *visible base* to the hole (desk center is at 450; sprite
-   is 128px, but visible flame sits in the upper portion of the cell).
-   z: 12 keeps the sprite above the desk and seat cards. Pointer events
-   stay off so the visual flame never steals clicks from cards behind it. */
+.room-art img, .seat-ring { transform: var(--room-camera, none); }
+.room-art img {
+  position: absolute;
+  max-width: none;
+  user-select: none;
+}
+.rt-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
 .rt-hearth-slot {
   position: absolute;
-  left: 50%; top: 388px;
-  transform: translate(-50%, -50%);
-  width: 128px; height: 128px;
-  display: flex; align-items: center; justify-content: center;
+  width: 128px;
+  height: 128px;
+  transform-origin: top left;
   pointer-events: none;
-  z-index: 12;
 }
-.rt-hearth-slot:empty::after {
-  /* Faint placeholder while no animation is mounted. */
-  content: '';
-  width: 46px; height: 46px; border-radius: 50%;
-  background: radial-gradient(circle, rgba(197,187,170,0.35), rgba(186,138,115,0.10) 55%, transparent 72%);
-  animation: hearthBreathe 4s ease-in-out infinite;
-}
-/* M3.4 — stack Fire/Magic/Flora sprites during a crossfade. Each
-   wrapper fills the slot and centers its sprite, so the outgoing and
-   incoming sprites overlay each other without layout shift. */
-.rt-hearth-fade {
-  position: absolute; inset: 0;
-  display: flex; align-items: center; justify-content: center;
-}
-@keyframes hearthBreathe {
-  0%,100% { opacity: 0.55; transform: scale(0.92); }
-  50%     { opacity: 1;    transform: scale(1.08); }
-}
+.rt-hearth-fade { position: absolute; inset: 0; }
 
-/* ─── Hearth centerpiece sprites (M2 salvage) ─────────────────────
-   `Hearth.tsx` mounts a `.rt-fire-flames` inside `.rt-hearth-slot`
-   with `data-centerpiece="fire|magic|flora"`. Defaults are tuned for
-   the fire sprite (24 frames in a 5×5 grid); magic and flora tweak
-   sizing, filter, and animation via attribute-scoped overrides.        */
+/* Each atlas has a different amount of transparent space under the artwork.
+   Scale around the visible foot and place it on the bottom edge of the slot. */
 .rt-fire-flames {
+  display: block;
   --sprite-scale: 1;
-  --sprite-shift-y: 0px;
-  --sprite-duration: 2s;
-  --sprite-brightness: 1;
-  --sprite-size: 640px 640px;
-  width: 128px; height: 128px;
+  --sprite-foot: 119px;
+  width: 128px;
+  height: 128px;
   background-position: 0 0;
   background-repeat: no-repeat;
-  background-size: var(--sprite-size);
-  overflow: hidden;
+  background-size: 640px 640px;
   border-radius: 50%;
-  transform: translateY(var(--sprite-shift-y)) scale(var(--sprite-scale));
-  transform-origin: 50% 72%;
-  filter: brightness(var(--sprite-brightness));
-  animation-name: sprite25;
-  animation-duration: var(--sprite-duration);
-  animation-timing-function: steps(1, end);
-  animation-iteration-count: infinite;
+  transform-origin: 50% var(--sprite-foot);
+  transform: translateY(calc(128px - var(--sprite-foot))) scale(var(--sprite-scale));
+  animation: spriteFire 2s steps(1, end) infinite;
 }
 .rt-fire-flames[data-centerpiece="magic"] {
   --sprite-scale: 0.76;
-  --sprite-shift-y: 24px;
-  --sprite-duration: 0.8333s;
-  --sprite-size: 1024px 1024px;
+  --sprite-foot: 125px;
+  background-position: -38.4px -38px;
+  background-size: 1024px 1024px;
   animation-name: spriteMagicCrop;
-  filter:
-    brightness(var(--sprite-brightness))
-    drop-shadow(0 0 10px rgba(107,140,168,0.28))
-    drop-shadow(0 0 22px rgba(170,163,151,0.16));
+  animation-duration: 0.8333s;
+  filter: drop-shadow(0 0 10px rgba(107,140,168,0.28)) drop-shadow(0 0 22px rgba(170,163,151,0.16));
 }
 .rt-fire-flames[data-centerpiece="flora"] {
-  --sprite-size: 896px 896px;
-  background-position: 0 0;
+  --sprite-foot: 126px;
+  --sprite-scale: 0.6;
+  background-size: 896px 896px;
+  clip-path: inset(0 4px 2px 0);
   animation: floraSway 5.5s ease-in-out infinite;
-  transform: scale(0.6) translateY(30px);
-  transform-origin: 50% 72%;
-  filter: brightness(var(--sprite-brightness)) drop-shadow(0 0 8px rgba(120,180,140,0.25));
+  filter: drop-shadow(0 0 8px rgba(120,180,140,0.25));
+}
+.rt-fire-flames[data-centerpiece="aurora"],
+.rt-fire-flames[data-centerpiece="jelly"],
+.rt-fire-flames[data-centerpiece="black-hole"],
+.rt-fire-flames[data-centerpiece="storm"] {
+  background-size: 512px 512px;
+  border-radius: 0;
+  animation-name: spriteSixteen;
+}
+.rt-fire-flames[data-centerpiece="aurora"] {
+  --sprite-foot: 115px;
+  --sprite-scale: 1.06;
+  animation-duration: 1.3333s;
+}
+.rt-fire-flames[data-centerpiece="jelly"] {
+  --sprite-foot: 120px;
+  animation-duration: 1.6s;
+}
+.rt-fire-flames[data-centerpiece="black-hole"] {
+  --sprite-foot: 104px;
+  --sprite-scale: 1.06;
+  animation-duration: 1.6s;
+}
+.rt-fire-flames[data-centerpiece="storm"] {
+  --sprite-foot: 118.5px;
+  --sprite-scale: 0.91;
+  animation-duration: 4.8s;
 }
 @media (prefers-reduced-motion: reduce) {
-  .rt-fire-flames { animation: none; }
+  .rt-fire-flames[data-centerpiece] { animation: none; }
 }
-@keyframes sprite25 {
-  0%   { background-position: 0 0; }
-  4%   { background-position: -128px 0; }
-  8%   { background-position: -256px 0; }
-  12%  { background-position: -384px 0; }
-  16%  { background-position: -512px 0; }
-  20%  { background-position: 0 -128px; }
-  24%  { background-position: -128px -128px; }
-  28%  { background-position: -256px -128px; }
-  32%  { background-position: -384px -128px; }
-  36%  { background-position: -512px -128px; }
-  40%  { background-position: 0 -256px; }
-  44%  { background-position: -128px -256px; }
-  48%  { background-position: -256px -256px; }
-  52%  { background-position: -384px -256px; }
-  56%  { background-position: -512px -256px; }
-  60%  { background-position: 0 -384px; }
-  64%  { background-position: -128px -384px; }
-  68%  { background-position: -256px -384px; }
-  72%  { background-position: -384px -384px; }
-  76%  { background-position: -512px -384px; }
-  80%  { background-position: 0 -512px; }
-  84%  { background-position: -128px -512px; }
-  88%  { background-position: -256px -512px; }
-  92%  { background-position: -384px -512px; }
-  96%  { background-position: -512px -512px; }
+@keyframes spriteFire {
+  0% { background-position: 0px 0px; }
+  4.1667% { background-position: -128px 0px; }
+  8.3333% { background-position: -256px 0px; }
+  12.5% { background-position: -384px 0px; }
+  16.6667% { background-position: -512px 0px; }
+  20.8333% { background-position: 0px -128px; }
+  25% { background-position: -128px -128px; }
+  29.1667% { background-position: -256px -128px; }
+  33.3333% { background-position: -384px -128px; }
+  37.5% { background-position: -512px -128px; }
+  41.6667% { background-position: 0px -256px; }
+  45.8333% { background-position: -128px -256px; }
+  50% { background-position: -256px -256px; }
+  54.1667% { background-position: -384px -256px; }
+  58.3333% { background-position: -512px -256px; }
+  62.5% { background-position: 0px -384px; }
+  66.6667% { background-position: -128px -384px; }
+  70.8333% { background-position: -256px -384px; }
+  75% { background-position: -384px -384px; }
+  79.1667% { background-position: -512px -384px; }
+  83.3333% { background-position: 0px -512px; }
+  87.5% { background-position: -128px -512px; }
+  91.6667% { background-position: -256px -512px; }
+  95.8333% { background-position: -384px -512px; }
+}
+@keyframes spriteSixteen {
+  0% { background-position: 0px 0px; }
+  6.25% { background-position: -128px 0px; }
+  12.5% { background-position: -256px 0px; }
+  18.75% { background-position: -384px 0px; }
+  25% { background-position: 0px -128px; }
+  31.25% { background-position: -128px -128px; }
+  37.5% { background-position: -256px -128px; }
+  43.75% { background-position: -384px -128px; }
+  50% { background-position: 0px -256px; }
+  56.25% { background-position: -128px -256px; }
+  62.5% { background-position: -256px -256px; }
+  68.75% { background-position: -384px -256px; }
+  75% { background-position: 0px -384px; }
+  81.25% { background-position: -128px -384px; }
+  87.5% { background-position: -256px -384px; }
+  93.75% { background-position: -384px -384px; }
 }
 @keyframes spriteMagicCrop {
   0%,10%   { background-position: -38.4px -38px; }
@@ -839,235 +766,388 @@ body::before {
   90%,100% { background-position: -857.6px -208.8px; }
 }
 @keyframes floraSway {
-  0%,100% { transform: scale(0.6) translateY(30px) rotate(-3deg); }
-  50%     { transform: scale(0.6) translateY(30px) rotate(3deg); }
+  0%,100% { transform: translateY(2px) rotate(-3deg) scale(0.6); }
+  50%     { transform: translateY(2px) rotate(3deg) scale(0.6); }
 }
 
-/* ─── Room / Desk color light overlays (M2) ───────────────────────
-   Picker writes color into `--room-tint-color` / `--desk-tint-color`
-   on the respective host element. Use color blending, not a darkening
-   overlay, so texture luminance stays intact while hue shifts. */
-.room-tint {
-  position: absolute; inset: 0;
-  pointer-events: none;
-  z-index: 1;
-  background: radial-gradient(
-    ellipse at 50% 45%,
-    var(--room-tint-color, transparent) 0%,
-    var(--room-tint-color, transparent) 50%,
-    transparent 95%);
-  mix-blend-mode: color;
-  opacity: 0.34;
-  transition: background 400ms ease, opacity 400ms ease;
-}
-.desk-tint {
-  position: absolute; inset: 0;
-  pointer-events: none;
-  border-radius: 50%;
-  background: radial-gradient(
-    ellipse at 38% 40%,
-    var(--desk-tint-color, transparent) 0%,
-    var(--desk-tint-color, transparent) 60%,
-    transparent 92%);
-  mix-blend-mode: color;
-  opacity: 0.38;
-  transition: background 400ms ease, opacity 400ms ease;
-}
-
-/* ─── Theme picker (top-left of scene) (M2) ───────────────────────
-   Room / Desk color swatches + Fire / Magic / Flora centerpiece
-   picker. Ported from legacy `app/index.html` but now drives tint
-   overlays instead of flat background replacement.                   */
-/* Polish v2: collapse the picker into a paintbrush trigger at the
-   scene corner; popover opens to the right with the original 3 rows.
-   .theme-picker is now just the wrapper holding both. */
-.picker-drawer {
-  position: absolute;
-  top: 18px; left: 4px;
-  z-index: 8;
-  pointer-events: auto;
-}
-
-/* Paintbrush trigger — 38×38 pill, soft default state. */
+/* Local contrast for the painter, settings and room tools on sunlit artwork. */
 .picker-trigger {
   position: relative;
   width: 38px; height: 38px;
   border-radius: 9px;
-  background: rgba(0,0,0,0.18);
-  backdrop-filter: blur(6px);
-  border: 1px solid rgba(218,214,204,0.18);
+  background: rgba(20,22,26,0.85);
+  border: 1px solid rgba(231,219,197,0.25);
+  box-shadow: 0 2px 6px rgba(0,0,0,0.13);
   display: flex; align-items: center; justify-content: center;
   cursor: pointer;
-  color: var(--brass-hi);
+  color: #eed49d;
   padding: 0;
-  transition:
-    background 220ms var(--ease-out),
-    border-color 220ms var(--ease-out),
-    transform 220ms var(--ease-out),
-    box-shadow 220ms var(--ease-out);
+  transition: background 160ms var(--ease-out), border-color 160ms var(--ease-out);
 }
-.picker-trigger svg {
-  width: 22px; height: 22px;
-  opacity: 0.32;
-  transition: opacity 180ms var(--ease-out);
+.picker-trigger svg { width: 21px; height: 21px; }
+.picker-trigger:hover, .picker-trigger.open {
+  background: #312a20;
+  border-color: #e1bd78;
 }
-.picker-trigger:hover {
-  background: rgba(218,214,204,0.18);
-  border-color: var(--brass-lo);
-  transform: translateY(-1px);
-}
-.picker-trigger:hover svg { opacity: 0.82; }
-.picker-trigger.open {
-  background: rgba(218,214,204,0.28);
-  border-color: var(--brass-hi);
-  box-shadow: 0 4px 14px rgba(0,0,0,0.45);
-}
-.picker-trigger.open svg { opacity: 1; }
-
-/* Active-cue dot under the bristles when room ≠ default. */
-.picker-trigger-cue {
-  position: absolute;
-  left: 50%; bottom: 5px;
-  transform: translateX(-50%);
-  width: 7px; height: 7px;
-  border-radius: 50%;
-  border: 1px solid rgba(0,0,0,0.4);
-  box-shadow: 0 0 5px currentColor;
-  pointer-events: none;
+.picker-trigger:focus-visible {
+  outline: 2px solid #ffdc9d;
+  outline-offset: -3px;
 }
 
-/* Popover — same 3-row layout as the legacy panel, anchored right of
-   the trigger. */
 .picker-popover {
   position: absolute;
-  top: 0; left: 48px;
-  display: flex; flex-direction: column; gap: 4px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: linear-gradient(180deg, rgba(27,28,31,0.96), rgba(12,13,14,0.96));
-  border: 1px solid rgba(255,255,255,0.12);
-  box-shadow: 0 12px 32px rgba(0,0,0,0.6), inset 0 1px rgba(232,220,203,0.06);
-  backdrop-filter: blur(6px);
-  animation: pickerPopIn 180ms var(--ease-out);
+  top: 52px;
+  left: 12px;
+  right: 12px;
+  max-height: calc(100% - 64px);
+  overflow: auto;
+  container-type: inline-size;
+  padding: 2px 15px 15px;
+  border: 1px solid #ffffff26;
+  border-radius: 15px;
+  background: linear-gradient(135deg, #262729, #1d1e20 45%, #1a1b1e);
+  box-shadow: 0 12px 42px #0007, 0 2px 9px #0003, inset 0 1px #ffffff09;
+  font: 500 11.5px/1.35 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
-.picker-popover::before {
-  /* arrow back to the trigger */
+.picker-header, .picker-center-row {
+  display: flex;
+  align-items: center;
+}
+.picker-header { gap: 5px; margin-bottom: 6px; }
+.picker-popover [hidden] { display: none; }
+.picker-popover[data-compact] { padding-bottom: 2px; }
+.picker-popover[data-compact] .picker-header { margin-bottom: 0; }
+.picker-popover[data-rooms-closed] .picker-page { visibility: hidden; }
+.picker-popover[data-rooms-closed] .picker-center-row { margin-top: 0; padding-top: 0; border-top: 0; }
+.picker-sections { display: flex; align-items: center; gap: 3px; flex: none; }
+.picker-adjustments {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: 1;
+  max-width: 716px;
+  padding-inline: 22px;
+  margin-inline: auto;
+}
+.picker-adjustment:first-child { flex-basis: 24px; }
+.picker-adjustment {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 550;
+  color: #eeeae4;
+}
+.picker-adjustment output {
+  flex: 0 0 38px;
+  text-align: right;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: #f2d6a4;
+}
+.picker-adjustment:has(:disabled) { opacity: .5; }
+.picker-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 60px;
+  height: 24px;
+}
+.picker-track::before {
   content: '';
   position: absolute;
-  top: 14px; left: -6px;
-  border: 5px solid transparent;
-  border-left: 0;
-  border-right-color: var(--brass-lo);
+  inset-inline: 0;
+  height: 4px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #e5bb74 var(--value), #515257 var(--value));
+  pointer-events: none;
+  box-shadow: 0 1px #0005 inset;
 }
-@keyframes pickerPopIn {
-  0%   { opacity: 0; transform: translateX(-4px); }
-  100% { opacity: 1; transform: translateX(0); }
-}
-.picker-row { display: flex; align-items: center; gap: 4px; }
-.picker-label {
-  font-family: 'Cinzel', serif;
-  font-size: 8px; font-weight: 700;
-  color: rgba(255,255,255,0.56);
-  width: 36px; letter-spacing: 0.6px;
-  text-transform: uppercase;
-}
-.picker-label.wide {
-  width: 62px;
-  letter-spacing: 0.35px;
-}
-.color-dot {
-  width: 16px; height: 16px;
-  border-radius: 50%;
-  border: 1.5px solid rgba(255,255,255,0.15);
-  transition: transform 100ms ease, border-color 100ms ease, box-shadow 100ms ease;
-  flex-shrink: 0;
-  cursor: pointer;
-  padding: 0;
-}
-.color-dot:hover { transform: scale(1.15); border-color: rgba(255,255,255,0.4); }
-.color-dot.active {
-  border-color: #fff;
-  box-shadow: 0 0 6px rgba(255,255,255,0.3);
-}
-.asset-dot {
-  width: 28px;
-  height: 18px;
-  border-radius: 5px;
-  border: 1.5px solid rgba(255,255,255,0.13);
-  background-color: rgba(0,0,0,0.25);
-  background-position: center;
-  background-size: cover;
-  cursor: pointer;
-  padding: 0;
-  flex-shrink: 0;
-  box-shadow: inset 0 0 12px rgba(0,0,0,0.38);
-  transition: transform 100ms ease, border-color 100ms ease, box-shadow 100ms ease;
-}
-.asset-dot:hover {
-  transform: scale(1.08);
-  border-color: rgba(255,255,255,0.42);
-}
-.asset-dot.active {
-  border-color: var(--brass-bright);
-  box-shadow: 0 0 9px rgba(197,187,170,0.35), inset 0 0 12px rgba(0,0,0,0.28);
-}
-.asset-dot.room-classic { background-image: url('../assets/tavern/optimized/rooms/classic.webp'); }
-.asset-dot.room-study { background-image: url('../assets/tavern/optimized/rooms/study.webp'); }
-.asset-dot.room-workshop { background-image: url('../assets/tavern/optimized/rooms/workshop.webp'); }
-.asset-dot.room-observatory { background-image: url('../assets/tavern/optimized/rooms/observatory.webp'); }
-.asset-dot.room-dark { background-image: linear-gradient(180deg, #0E0F10, #2A2C30); }
-.asset-dot.room-light { background-image: linear-gradient(180deg, #D7D8D6, #7A7F87); }
-.asset-dot.table-warm { background-image: url('../assets/tavern/optimized/tables/warm.webp'); }
-.asset-dot.table-walnut { background-image: url('../assets/tavern/optimized/tables/walnut.webp'); }
-.asset-dot.table-ember { background-image: url('../assets/tavern/optimized/tables/ember.webp'); }
-.asset-dot.table-terminal { background-image: url('../assets/tavern/optimized/tables/terminal.webp'); }
-.asset-dot.table-star { background-image: url('../assets/tavern/optimized/tables/star.webp'); }
-.asset-dot.table-parchment { background-image: url('../assets/tavern/optimized/tables/parchment.webp'); }
-.asset-dot.table-dark { background-image: linear-gradient(145deg, #111214, #2A2C30); }
-.asset-dot.table-light { background-image: linear-gradient(145deg, #D6D6D2, #72777F); }
-.cp-opt {
-  font-family: 'Nunito', sans-serif;
-  font-size: 9px;
-  padding: 2px 7px;
-  border-radius: 4px;
-  color: rgba(255,255,255,0.6);
-  background: transparent;
-  border: 0;
-  cursor: pointer;
-  transition: color 100ms ease, background 100ms ease;
-}
-.cp-opt:hover { color: rgba(255,255,255,0.85); background: rgba(218,214,204,0.10); }
-.cp-opt.active { color: var(--brass, #8E897F); background: rgba(218,214,204,0.16); }
-
-/* Agent seat-cards — positioned around perimeter, NOT on the tilted plane */
-.seat-ring { position: absolute; inset: 0; pointer-events: none; z-index: 8; }
-.seat {
-  /* S11-v2 — wrapper only; pin-tack sibling + painted plate live inside.
-     preserve-3d on the wrapper is what lets the inner counter-rotation
-     render in 3D (otherwise the rotate flattens to 2D noise, same bug
-     pattern we fixed for the hearth sprite). */
+.picker-track[data-midpoint]::after {
+  content: '';
   position: absolute;
-  width: 176px;
-  pointer-events: auto;
+  left: calc(50% - 1px);
+  height: 10px;
+  width: 2px;
+  border-radius: 1px;
+  background: #ece4d1cc;
+  pointer-events: none;
+}
+.picker-track input {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  touch-action: none;
+}
+.picker-track input:enabled { cursor: ew-resize; }
+.picker-track input:focus-visible { outline: 2px solid #ffdc9d; outline-offset: 1px; }
+.picker-track input::-webkit-slider-runnable-track { height: 4px; background: transparent; }
+.picker-track input::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  background: #ffe2a8;
+  border-radius: 50%;
+  border: 1px solid #f7d395;
+  box-shadow: 0 0 0 1px #161512a8, 0 1px 4px #0009;
+}
+.picker-track input:enabled:is(:hover, :active)::-webkit-slider-thumb {
+  background: #ffedcb;
+  box-shadow: 0 0 0 4px #edc78327, 0 1px 3px #0006;
+}
+@container (max-width: 790px) {
+  .picker-adjustments { padding-inline: 10px; gap: 10px; }
+  .picker-adjustment { gap: 5px; }
+  .picker-track { min-width: 38px; }
+}
+@container (max-width: 634px) {
+  .picker-header { flex-wrap: wrap; row-gap: 0; }
+  .picker-sections { margin-left: auto; }
+  .picker-adjustments { order: 5; flex-basis: 100%; padding-inline: 0; }
+}
+.picker-popover svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.picker-popover button:focus-visible { outline: 2px solid #ffdc9d; outline-offset: -2px; }
+.picker-header button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
   cursor: pointer;
-  color: var(--text);
-  transform-style: preserve-3d;
-  transition: left 500ms var(--ease-out), top 500ms var(--ease-out);
+  border: 1px solid #ffffff20;
+  border-radius: 6px;
+  color: #c4c2be;
+  background: transparent;
+}
+.picker-header > button:last-child { border-color: transparent; margin-left: 3px; }
+.picker-header button:disabled { opacity: 0.28; cursor: default; }
+.picker-header button:enabled:hover { color: white; background: #ffffff1c; }
+.picker-sections button[aria-expanded] {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  border: 0;
+  width: auto;
+  height: 25px;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  color: #e8e6e3;
+}
+.picker-sections button[aria-expanded="true"] { background: #edc78318; color: #f7d69a; }
+.picker-sections button:enabled:hover { background: #ffffff16; color: white; }
+.picker-sections button svg { width: 12px; height: 12px; stroke-width: 1.8; }
+.picker-sections button[aria-expanded="true"] svg { transform: rotate(180deg); }
+.picker-header .picker-adjustments > button {
+  flex: none;
+  margin-left: -6px;
+  border-color: transparent;
+  color: #edcc90;
+}
+.picker-adjustments > button:disabled { opacity: .45; color: #e9e6df; }
+.picker-header .picker-adjustments button:enabled:hover { background: #edc78321; }
+.picker-header .picker-card-stop {
+  position: absolute;
+  z-index: 2;
+  top: -6px;
+  margin-left: -8px;
+  width: 16px;
+  height: 12px;
+  border: 0;
+  color: #f5cc85;
+}
+.picker-card-stop::before {
+  content: '';
+  border: 4px solid transparent;
+  border-top-color: currentColor;
+  transform: translateY(3px);
+}
+.picker-card-stop::after {
+  content: '';
+  position: absolute;
+  top: 12px;
+  height: 12px;
+  width: 1px;
+  background: #f5cc85;
+  pointer-events: none;
+}
+.room-pan {
+  display: grid;
+  grid-template-columns: 18px 20px 18px;
+  grid-template-rows: repeat(3, 14px);
+  grid-template-areas: ". up ." "left center right" ". down .";
+  flex: none;
+  touch-action: none;
+}
+.room-pan [data-pan] {
+  width: 100%;
+  height: 100%;
+  color: #eed199;
+  border: none;
+  border-radius: 5px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.room-pan [data-pan="up"] { grid-area: up; }
+.room-pan [data-pan="left"] { grid-area: left; height: 24px; align-self: center; }
+.room-pan [data-pan="center"] { grid-area: center; }
+.room-pan [data-pan="right"] { grid-area: right; height: 24px; align-self: center; }
+.room-pan [data-pan="down"] { grid-area: down; }
+.room-pan svg { width: 14px; height: 14px; stroke-width: 1.75; pointer-events: none; }
+.room-pan [data-pan="center"] svg { width: 12px; height: 12px; stroke-width: 1.6; }
+.room-pan button:disabled { color: #e6e5df; }
+.room-pan button:enabled:hover { color: #ffe8b7; }
+.picker-adjustments .room-pan button:enabled:active { color: #1d1910; background: #f6dba4; }
+.picker-rooms {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.picker-rooms::-webkit-scrollbar { display: none; }
+.picker-choice {
+  position: relative;
+  display: flex;
+  flex: 0 0 100px;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 3px 6px;
+  min-width: 0;
+  font: inherit;
+  white-space: nowrap;
+  border-radius: 9px;
+  background: #ffffff07;
+  border: 1px solid #ffffff0f;
+  color: #d9d8d5;
+  cursor: pointer;
+}
+.picker-choice img {
+  display: block;
+  object-fit: cover;
+  object-position: 50% 52%;
+  border-radius: 6px;
+  width: 100%;
+  height: 50px;
+}
+.picker-choice:hover { background: #ffffff15; color: white; border-color: #ffffff38; }
+.picker-choice[aria-pressed="true"] {
+  background: #eac47719;
+  border-color: #edc783;
+  color: #ffdc9d;
+  box-shadow: inset 0 0 0 0.4px #eac477;
+}
+.picker-check {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  right: 6px;
+  top: 6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #f2cd83;
+  color: #271e0e;
+  box-shadow: 0 1px 4px #120d03a6;
+}
+.picker-check svg { width: 80%; height: 80%; stroke-width: 2.5; }
+.picker-center-row {
+  margin-top: 12px;
+  border-top: 1px solid #ffffff17;
+  padding-top: 10px;
+}
+.picker-effects {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(max-content, 1fr));
+  flex: 1;
+  max-width: 1020px;
+  gap: 6px;
+}
+.picker-effects button {
+  height: 41px;
+  flex-direction: row;
+  padding: 0 4px 0 31px;
+  overflow: hidden;
+}
+.picker-effects .picker-check { width: 10px; height: 10px; top: 2px; right: 2px; }
+.picker-sprite {
+  position: absolute;
+  left: 16px;
+  top: 34px;
+  transform-origin: 50% 100%;
+  transform: translate(-50%, -100%) scale(0.235);
+  pointer-events: none;
+}
+.picker-sprite .rt-fire-flames { animation-play-state: paused; }
+.picker-choice:is([aria-pressed="true"], :hover, :focus-visible) .rt-fire-flames {
+  animation-play-state: running;
+}
+@container (max-width: 980px) {
+  .picker-effects button {
+    justify-content: center;
+    height: 56px;
+    padding: 30px 6px 0;
+    font-size: clamp(10px, 1.64cqw, 11.5px);
+  }
+  .picker-sprite { left: 50%; top: 31px; }
+}
+@container (max-width: 622px) {
+  .picker-center-row { display: block; }
+  .picker-effects { display: flex; flex-wrap: wrap; }
+  .picker-effects button {
+    flex: 1 1 calc(25% - 5px);
+    height: 50px;
+    padding-top: 25px;
+    font-size: 11.5px;
+  }
+  .picker-sprite { top: 27px; transform: translate(-50%, -100%) scale(0.204); }
+}
+
+/* Seat positions and drag hit rectangles stay still while only the glass tilts. */
+.seat-ring { position: absolute; inset: 0; pointer-events: none; }
+.seat, .seat-light-anchor {
+  --seat-halo: 169 230 255;
+  transform: var(--seat-transform);
+  position: absolute;
+  width: 144px;
+  height: 208px;
+  transform-origin: top left;
+}
+.seat {
+  border-radius: 17px;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+  color: white;
 }
 .stage.agents-hydrating .seat {
   cursor: progress;
   opacity: 0.62;
   filter: saturate(0.72);
-}
-.stage.agents-hydrating .seat:hover .seat-plate {
-  border-color: rgba(218,214,204,0.18);
-  box-shadow:
-    inset 0 0 0 1px rgba(255,255,255,0.12),
-    inset 0 0 0 3px rgba(0,0,0,0.18),
-    inset 0 -4px 10px rgba(0,0,0,0.26),
-    inset 0 2px 0 rgba(255,255,255,0.08),
-    1px 3px 0 rgba(0,0,0,0.35),
-    2px 6px 10px rgba(0,0,0,0.45);
 }
 .stage.agents-hydrating .seat > .agent-commend-button {
   opacity: 0;
@@ -1264,389 +1344,258 @@ body::before {
   top: 8px;
   right: 8px;
 }
-.seat.pill > .agent-commend-button {
-  top: 8px;
-  right: 8px;
-}
 
-/* ─── Painted plate + upright face (S11-v2) ──────────────────────
-   The plate tilts forward at var(--seat-tilt) (35°), reads as a
-   hand-painted parchment tag. Avatar/name live in .seat-front so they
-   stay visually upright instead of inheriting the plate perspective. */
-.seat-plate {
-  position: relative;
-  width: 166px; height: 96px;
-  margin: 8px auto 0;
-  padding: 12px 13px 10px;
-  background:
-    linear-gradient(135deg, rgba(218,214,204,0.08), transparent 34%),
-    radial-gradient(ellipse at 50% 32%, #2B2C2F 0%, #1B1C1F 58%, #111214 100%),
-    url('/kota-design/assets/paper-grain.png');
-  background-size: auto, auto, 160px;
-  border-radius: 8px;
-  box-shadow:
-    inset 0 0 0 1px rgba(255,255,255,0.12),
-    inset 0 0 0 3px rgba(0,0,0,0.18),
-    inset 0 -4px 10px rgba(0,0,0,0.26),
-    inset 0 2px 0 rgba(255,255,255,0.08),
-    1px 3px 0 rgba(0,0,0,0.35),
-    2px 6px 10px rgba(0,0,0,0.45);
-  transform: perspective(900px) rotateX(var(--seat-tilt, 35deg));
-  transform-origin: 50% 100%;
-  transform-style: preserve-3d;
-  text-align: center;
-  overflow: hidden;
-  z-index: 1;
-  transition:
-    width 220ms var(--ease-out),
-    height 220ms var(--ease-out),
-    padding 220ms var(--ease-out),
-    border-radius 220ms var(--ease-out),
-    box-shadow 220ms var(--ease-out);
-}
-.seat-plate::before {
-  content: '';
-  position: absolute; inset: 0;
-  background: url('/kota-design/assets/paper-grain.png');
-  background-size: 160px;
-  opacity: 0.08;
-  mix-blend-mode: soft-light;
-  pointer-events: none;
-}
-.seat-plate::after {
-  content: '';
-  position: absolute;
-  top: 3px; left: 5px; right: 5px;
-  height: 1px;
-  background: linear-gradient(90deg,
-    rgba(255,255,255,0.14) 0%,
-    transparent 10%,
-    transparent 90%,
-    rgba(255,255,255,0.14) 100%);
-  pointer-events: none;
-}
 .seat-front {
   position: absolute;
-  z-index: 4;
-  left: 14px;
-  top: 20px;
-  width: 154px;
-  min-height: 66px;
-  display: grid;
-  grid-template-columns: 58px minmax(0, 1fr);
-  grid-template-rows: 1fr;
+  inset: 0;
+  padding: 14px;
+  border-radius: inherit;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  column-gap: 12px;
+  justify-content: center;
+  gap: 12px;
   pointer-events: none;
-  transform: translateY(1px) rotateX(-5deg);
-  transform-origin: 50% 100%;
-  filter: drop-shadow(0 9px 12px rgba(0,0,0,0.38));
 }
-.seat .seat-avatar.tavern-avatar-art {
-  width: 58px;
-  height: 58px;
-  border-width: 1px;
-  box-sizing: border-box;
-  background-size: 106%;
-  box-shadow:
-    inset 0 1px 2px rgba(255,255,255,0.12),
-    inset 0 -8px 12px rgba(0,0,0,0.24),
-    0 10px 18px rgba(0,0,0,0.42);
-}
-
-/* Tack — brass ball flush on the desk edge at the plate's bottom
-   centre. No stick. Sits under the plate in the DOM so the plate's
-   drop shadow reads over it naturally. */
-.seat-tack {
-  position: absolute;
-  left: 50%; bottom: -4px;
-  width: 7px; height: 7px; border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, var(--brass-bright), var(--brass), var(--brass-deep) 100%);
-  box-shadow: 0 1px 0 rgba(0,0,0,0.6), 0 0 0 1px rgba(0,0,0,0.4);
-  transform: translateX(-50%);
-  z-index: 3;
-  transition: box-shadow 220ms var(--ease-out), background 220ms var(--ease-out);
-}
-
-/* ─── States ─── */
-.seat:hover .seat-plate {
-  box-shadow:
-    inset 0 0 0 1px rgba(255,255,255,0.16),
-    inset 0 -4px 10px rgba(0,0,0,0.30),
-    inset 0 2px 0 rgba(255,255,255,0.10),
-    2px 5px 0 rgba(0,0,0,0.36),
-    3px 8px 14px rgba(0,0,0,0.48);
-}
-.seat.unsupported {
-  cursor: not-allowed;
-}
-.seat.unsupported .seat-plate,
-.seat.unsupported:hover .seat-plate {
+.seat-front, .seat-add {
   background:
-    linear-gradient(135deg, rgba(218,214,204,0.035), transparent 34%),
-    radial-gradient(ellipse at 50% 32%, #242528 0%, #191A1C 58%, #111214 100%),
-    url('/kota-design/assets/paper-grain.png');
-  background-size: auto, auto, 160px;
+    radial-gradient(ellipse 72% 48% at 102% 3%, rgb(171 231 255 / calc(.39 * var(--seat-glass))), transparent 84%),
+    radial-gradient(ellipse 85% 34% at -4% 101%, rgb(80 200 248 / calc(.28 * var(--seat-glass))), transparent),
+    linear-gradient(128deg, rgb(239 252 255 / calc(.14 * var(--seat-glass))), transparent 25%, rgb(100 196 248 / calc(.055 * var(--seat-glass))) 66%, transparent),
+    linear-gradient(rgb(0 0 0 / calc(var(--seat-black) * var(--seat-glass))), rgb(0 0 0 / calc(var(--seat-black) * var(--seat-glass)))),
+    linear-gradient(165deg, rgb(87 166 214 / calc(.34 * var(--seat-glass))), rgb(20 89 146 / calc(.42 * var(--seat-glass))) 55%, rgb(43 120 169 / calc(.43 * var(--seat-glass))));
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   box-shadow:
-    inset 0 0 0 1px rgba(218,214,204,0.10),
-    inset 0 -4px 10px rgba(0,0,0,0.32),
-    1px 3px 0 rgba(0,0,0,0.34),
-    2px 6px 10px rgba(0,0,0,0.38);
+    inset 0 0 0 1.15px rgb(203 243 255 / .84),
+    inset 0 0 5px rgb(var(--seat-halo) / calc(.55 * var(--seat-glass))),
+    inset 0 0 19px rgb(122 215 255 / calc(.17 * var(--seat-glass))),
+    0 0 3px rgb(207 249 255 / .76),
+    0 0 12px rgb(100 202 255 / calc(.38 * var(--seat-glass))),
+    0 10px 24px rgb(9 28 52 / calc(.23 * var(--seat-glass)));
 }
-.seat.unsupported .seat-avatar {
-  opacity: 0.48;
-  filter: grayscale(0.95) saturate(0.3);
-}
-.seat.unsupported .seat-name {
-  color: var(--text-3);
-  text-shadow: none;
-}
-.seat-name .seat-unsupported {
-  flex-basis: 100%;
-  max-width: 82px;
-  overflow: hidden;
-  color: var(--text-4);
-  font-family: var(--font-mono);
-  font-size: 6.5px;
-  font-weight: 600;
-  letter-spacing: 0.25px;
-  line-height: 1.2;
-  text-overflow: ellipsis;
-  text-transform: none;
-  white-space: nowrap;
-}
-
-.seat.speaking .seat-plate {
-  box-shadow:
-    inset 0 0 0 1px rgba(197,187,170,0.78),
-    inset 0 -4px 10px rgba(0,0,0,0.24),
-    inset 0 2px 0 rgba(255,255,255,0.10),
-    0 0 0 2px rgba(197,187,170,0.35),
-    1px 3px 0 rgba(0,0,0,0.35),
-    2px 6px 14px rgba(197,187,170,0.40);
-  animation: speakPulse 1.8s ease-in-out infinite;
-}
-.seat.speaking .seat-tack {
-  background: radial-gradient(circle at 35% 30%, #E5E1D8, var(--brass-bright) 70%, var(--brass-lo) 100%);
-  box-shadow: 0 0 6px rgba(197,187,170,0.9);
-}
-@keyframes speakPulse {
-  0%, 100% { filter: brightness(1); }
-  50%      { filter: brightness(1.12); }
-}
-
-.seat.dreaming .seat-plate {
-  background:
-    linear-gradient(135deg, rgba(240,177,102,0.12), transparent 34%),
-    radial-gradient(ellipse at 50% 38%, rgba(62,82,84,0.92) 0%, #252A2A 55%, #151716 100%),
-    url('/kota-design/assets/paper-grain.png');
-  background-size: auto, auto, 160px;
-  box-shadow:
-    inset 0 0 0 1px rgba(238,176,101,0.52),
-    inset 0 -4px 10px rgba(0,0,0,0.25),
-    inset 0 2px 0 rgba(255,255,255,0.10),
-    0 0 0 1.5px rgba(131,160,162,0.24),
-    0 0 18px rgba(211,132,74,0.24),
-    1px 3px 0 rgba(0,0,0,0.35),
-    2px 6px 12px rgba(0,0,0,0.44);
-  animation: dreamPulse 2.8s ease-in-out infinite;
-}
-.seat.dreaming .seat-tack {
-  background: radial-gradient(circle at 35% 30%, #FFE0A3, #D3844A 70%, #6E3D25 100%);
-  box-shadow:
-    0 1px 0 rgba(0,0,0,0.6),
-    0 0 8px rgba(211,132,74,0.66);
-}
-@keyframes dreamPulse {
-  0%, 100% { filter: brightness(1) saturate(1); }
-  50%      { filter: brightness(1.08) saturate(1.08); }
-}
-
-/* Target — brighter graphite plate and soft pool onto desk. */
-.seat.target .seat-plate {
-  background:
-    radial-gradient(ellipse at 50% 40%, #37383C 0%, #292A2E 55%, #18191B 100%);
-  box-shadow:
-    inset 0 0 0 1px rgba(255,255,255,0.18),
-    inset 0 -4px 12px rgba(0,0,0,0.28),
-    inset 0 2px 0 rgba(255,255,255,0.12),
-    0 0 0 3px rgba(197,187,170,0.12),
-    0 0 18px rgba(197,187,170,0.5),
-    1px 3px 0 rgba(0,0,0,0.35),
-    2px 8px 16px rgba(197,187,170,0.32);
-}
-.seat.target::before {
-  /* Halo pooling on the desk beneath the plate. */
+:is(.seat-front, .seat-add)::before, :is(.seat-front, .seat-add)::after {
   content: '';
   position: absolute;
-  left: 50%; bottom: 0;
-  width: 170px; height: 70px;
-  transform: translateX(-50%);
-  background: radial-gradient(ellipse at 50% 100%, rgba(197,187,170,0.28), transparent 65%);
-  pointer-events: none;
-  z-index: 0;
+  inset: 0;
+  border-radius: inherit;
 }
-
-/* Captain — priority plate, still in the graphite family. */
-.seat.captain .seat-plate {
-  background:
-    radial-gradient(ellipse at 50% 40%, #3C3D41 0%, #2E2F33 55%, #1C1D20 100%);
-  box-shadow:
-    inset 0 0 0 1px rgba(255,255,255,0.18),
-    inset 0 -4px 10px rgba(0,0,0,0.28),
-    inset 0 2px 0 rgba(255,255,255,0.12),
-    0 0 0 1px rgba(197,187,170,0.24),
-    1px 3px 0 rgba(0,0,0,0.35),
-    2px 6px 12px rgba(197,187,170,0.22);
+:is(.seat-front, .seat-add)::before {
+  padding: 1.55px;
+  background: linear-gradient(124deg, #fff 4%, #e6faffba 23%, #a4e7ff55 43%, #e8fffff5 63%, #86cbf56b 78%, #f3ffff);
+  -webkit-mask: linear-gradient(white,white) content-box, linear-gradient(white,white);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
 }
-.seat.file-tree-hover .seat-plate {
-  box-shadow:
-    inset 0 0 0 1px rgba(255,255,255,0.20),
-    inset 0 -4px 10px rgba(0,0,0,0.26),
-    inset 0 2px 0 rgba(255,255,255,0.12),
-    0 0 0 2px rgba(102,166,215,0.42),
-    0 0 18px rgba(102,166,215,0.46),
-    1px 3px 0 rgba(0,0,0,0.35),
-    2px 8px 16px rgba(102,166,215,0.26);
-  animation: fileTreeAgentSeatFlash 760ms ease-in-out infinite;
+:is(.seat-front, .seat-add)::after {
+  box-shadow: inset 1px 1.5px 2.5px #eafcff66, inset -.5px -1px 2px #81f3ff66;
+  background: linear-gradient(162deg, #f2fbff19, transparent 13%, transparent 90%, #96ecff12);
 }
-.seat.file-tree-hover .seat-avatar {
-  animation: fileTreeAgentAvatarFlash 760ms ease-in-out infinite;
+[data-glass="tinted"] :is(.seat-front, .seat-add) {
+  -webkit-backdrop-filter: blur(calc(8px * var(--seat-glass)));
+  backdrop-filter: blur(calc(8px * var(--seat-glass)));
 }
-@keyframes fileTreeAgentSeatFlash {
-  0%, 100% { filter: brightness(1); }
-  50% { filter: brightness(1.2); }
+[data-glass="tinted"] :is(.seat-front, .seat-add)::after {
+  background: linear-gradient(162deg, rgb(242 251 255 / calc(.098 * var(--seat-glass))), transparent 13%, transparent 90%, rgb(150 236 255 / calc(.071 * var(--seat-glass))));
 }
-@keyframes fileTreeAgentAvatarFlash {
-  0%, 100% { filter: brightness(1); }
-  50% { filter: brightness(1.18) drop-shadow(0 0 6px rgba(102,166,215,0.52)); }
+[data-glass="clear"] :is(.seat-front, .seat-add) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
-.seat-lamp {
-  margin-top: 1px;
-  font-size: 11px;
-  line-height: 0.8;
-  filter: drop-shadow(0 0 4px rgba(197,187,170,0.9));
-  animation: lampFlicker 2.8s ease-in-out infinite;
+[data-glass="clear"] :is(.seat-front, .seat-add), [data-glass="clear"] :is(.seat-front, .seat-add)::after { background: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .seat:not(:active, .drag-origin, .drop-target, .resting, .returning) .seat-front {
+    transform: perspective(480px) rotateY(var(--seat-turn, 0deg));
+    transition: transform 110ms ease-out;
+  }
+  .seat.dreaming:not(.resting) .seat-front::after { animation: dreamPulse 2.8s ease-in-out infinite; }
+  .seat.file-tree-hover:not(.resting) .seat-avatar { animation: fileTreeAgentChipFlash 760ms ease-in-out infinite; }
 }
-@keyframes lampFlicker {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50%      { opacity: 0.82; transform: scale(0.97); }
+.seat .seat-avatar.tavern-avatar-art {
+  display: block;
+  flex: none;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 106%;
+  box-shadow: 0 0 0 .85px #edffffc2, 0 0 5px rgb(var(--seat-halo) / .42);
 }
-
-/* Pill — collapsed form (M3.3 semantics preserved). */
-.seat.pill .seat-plate {
-  width: 166px; height: 94px;
-  padding: 12px 13px 10px;
-  border-radius: 8px;
-}
-.seat.pill .seat-lamp {
-  max-height: 0; opacity: 0; margin-top: 0;
-  pointer-events: none;
-}
-.seat.pill .seat-front {
-  top: 20px;
-}
-.seat.pill .seat-name {
-  font-size: 12px;
-  letter-spacing: 0.5px;
-  line-height: 1;
-}
-
-/* Text stack */
-.seat-text { display: grid; gap: 4px; min-width: 0; justify-items: start; }
 .seat-name {
-  min-width: 0;
-  font-family: var(--font-display);
-  font-weight: 900; font-size: 12px;
-  letter-spacing: 0.8px; color: var(--text);
-  text-transform: uppercase;
-  display: flex; align-items: center; justify-content: flex-start; gap: 4px;
-  padding-right: 4px;
-  box-sizing: border-box;
-  text-shadow: 0 2px 7px rgba(0,0,0,0.52);
-  transition: font-size 180ms var(--ease-out);
-}
-.seat-name .project-agent-name.compact {
-  flex-wrap: wrap;
-  justify-content: flex-start;
-  gap: 2px 4px;
-  font-size: 12px;
-  line-height: 1.12;
-  white-space: normal;
-}
-.seat-name .project-agent-name.compact .project-agent-name-base {
-  font-size: 12px;
-}
-.seat-name .project-agent-name.compact .project-agent-name-project {
-  flex-basis: 100%;
-  font-size: 9px;
-}
-.seat-star {
-  color: var(--brass-bright); font-size: 10px;
-  filter: drop-shadow(0 0 2px rgba(197,187,170,0.45));
-}
-.seat-role {
-  font-family: var(--font-serif); font-style: italic;
-  font-size: 10px; color: var(--text-3);
-  line-height: 1.2;
-  max-width: 78px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  overflow: hidden;
-  max-height: 40px;
-  transition:
-    max-height 220ms var(--ease-out),
-    opacity    180ms var(--ease-out),
-    margin-top 220ms var(--ease-out);
-}
-.seat-status {
-  display: flex; align-items: center; justify-content: flex-start; gap: 4px;
-  font-family: var(--font-mono); font-size: 7.5px;
-  color: var(--text-4);
-  text-transform: lowercase;
-  letter-spacing: 0.4px;
-  margin-top: 1px;
-  overflow: hidden;
-  max-height: 40px;
-  transition:
-    max-height 220ms var(--ease-out),
-    opacity    180ms var(--ease-out),
-    margin-top 220ms var(--ease-out);
-}
-.seat-status-dot {
-  width: 4px; height: 4px; border-radius: 50%;
-  background: var(--brass);
-}
-.seat-status-dot.speaking { background: var(--brass-bright); box-shadow: 0 0 4px rgba(197,187,170,0.7); animation: pulse 1.5s ease-in-out infinite; }
-.seat-status-dot.thinking { background: #8AA58E; box-shadow: 0 0 4px rgba(138,165,142,0.6); animation: pulse 2s ease-in-out infinite; }
-.seat-status-dot.idle     { background: var(--brass); opacity: 0.6; }
-@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.55; } }
-
-/* Empty seat slot */
-.seat.empty {
-  background: transparent;
-  border: 1.5px dashed rgba(218,214,204,0.40);
-  box-shadow: none;
-  color: var(--text-3);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  width: 100%;
   text-align: center;
-  display: flex; flex-direction: column; align-items: center;
-  justify-content: center;
-  padding: 16px 12px;
-  min-height: 82px;
+  color: #fff;
+  font: 500 16px/20px var(--font-sans);
+  text-shadow: 0 0 1px rgb(255 255 255 / .65), 0 0 4px rgb(var(--seat-halo) / .66), 0 0 9px rgb(var(--seat-halo) / .42);
 }
-.seat.empty:hover {
-  border-color: var(--brass-hi);
-  box-shadow: 0 0 20px rgba(218,214,204,0.20);
+.seat-name span, .seat-unsupported {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  overflow: clip;
+  overflow-clip-margin: 9px;
 }
-.seat.empty .se-plus {
-  font-size: 22px; color: var(--brass);
-  line-height: 1;
+.seat-name span:first-child { font-size: 20px; font-weight: 600; line-height: 24px; }
+.seat .provider-badge { padding: 0; flex: none; }
+.seat .seat-front .provider-badge > img {
+  opacity: 1;
+  filter: brightness(0) invert(1) drop-shadow(0 0 1.35px rgb(245 255 255 / .78)) drop-shadow(0 0 4px rgb(var(--seat-halo) / .85));
 }
-.seat.empty .se-lbl {
-  font-family: var(--font-display);
-  font-size: 9px; font-weight: 700; letter-spacing: 1.8px;
-  color: var(--brass-lo);
-  text-transform: uppercase;
-  margin-top: 6px;
+/* Trade the pale glow for an outline as the room shows through the card. */
+[data-glass] .seat-name {
+  --ink: calc(1 - var(--seat-glass));
+  -webkit-text-stroke: calc(1.4px * var(--ink)) rgb(7 17 27 / .65);
+  paint-order: stroke fill;
+  text-shadow:
+    0 0 1px rgb(255 255 255 / calc(.65 * var(--seat-glass))),
+    0 0 4px rgb(var(--seat-halo) / calc(.66 * var(--seat-glass))),
+    0 0 9px rgb(var(--seat-halo) / calc(.42 * var(--seat-glass))),
+    0 0 1.5px rgb(4 13 22 / var(--ink)),
+    0 1px 3px rgb(5 12 23 / var(--ink)),
+    0 1px 5px rgb(6 17 30 / var(--ink));
+}
+[data-glass] .seat-front .provider-badge > img {
+  filter: brightness(0) invert(1)
+    drop-shadow(0 0 1.35px rgb(245 255 255 / calc(.78 * var(--seat-glass))))
+    drop-shadow(0 0 4px rgb(var(--seat-halo) / calc(.85 * var(--seat-glass))))
+    drop-shadow(0 0 1px rgb(4 14 22 / calc(1 - var(--seat-glass))))
+    drop-shadow(0 1px 3px rgb(4 14 22 / calc(1 - var(--seat-glass))));
+}
+.seat.unsupported { cursor: not-allowed; }
+.seat.unsupported .seat-avatar { filter: grayscale(1); opacity: .65; }
+.seat-unsupported {
+  max-width: calc(100% + 16px);
+  font: 600 11px/16px var(--font-sans);
+  color: #ffe2c5;
+}
+.seat.dreaming .seat-front::after {
+  border: 2px solid #ffd392;
+  box-shadow: inset 0 0 16px #ffb54e73, 0 0 14px #ffaf5e;
+}
+@keyframes dreamPulse {
+  0%, 100% { opacity: .6; }
+  50% { opacity: 1; }
+}
+.seat.file-tree-hover .seat-front {
+  outline: 3px solid #92e1ff;
+  box-shadow: 0 0 0 5px #143955, 0 0 22px #58b2f3, inset 0 0 16px #8cdcff70;
+}
+.seat.drop-target .seat-front, .seat.empty.drop-target .seat-add {
+  outline: 3px solid #ffdb82;
+  box-shadow: 0 0 0 5px #4b2e13, 0 0 24px #ffbf59, inset 0 0 18px #ffdc8c80;
+}
+.seat.empty, .seat.resting, .seat-light-anchor { pointer-events: none; }
+.seat-add, .seat-light {
+  position: absolute;
+  left: 50%;
+  top: var(--seat-point-y);
+  transform: translate(-50%, -50%);
+  width: var(--seat-control-size);
+  height: var(--seat-control-size);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+.seat-add {
+  color: #f4feff;
+  box-shadow: inset 0 0 0 1.15px #cbf3ffd6, 0 0 3px #cff9ffc2, 0 0 10px rgb(var(--seat-halo) / .55), 0 1px 3px #07223d99;
+}
+.seat-add > svg {
+  width: 70%;
+  height: 70%;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1px #041327cc) drop-shadow(0 0 3px rgb(var(--seat-halo) / .92));
+}
+.seat-add:hover, .seat-add[aria-expanded=true] {
+  box-shadow: inset 0 0 0 1.6px white, 0 0 6px white, 0 0 18px rgb(var(--seat-halo) / .97);
+}
+.seat-add:focus-visible, .seat-light:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px #122239c9;
+}
+.seat-light { background: none; }
+.seat-light::before, .seat-light::after {
+  content: '';
+  position: absolute;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.seat-light::before {
+  inset: 31.25%;
+  background: radial-gradient(circle at 48% 45%, white 0 22%, #efffffde 44%, #81d7ff99 74%, transparent);
+  box-shadow: 0 0 4px #e4fbff, 0 0 11px #64ccffbd, 0 1px 3px #042449;
+  opacity: .8;
+}
+.seat-light:hover::before, .seat-light:focus-visible::before {
+  opacity: 1;
+  box-shadow: 0 0 4px white, 0 0 12px #91edff, 0 0 21px #36b6ff;
+}
+.seat-light::after {
+  inset: -45%;
+  opacity: 0;
+  background:
+    radial-gradient(ellipse 50% 3%, #e7fbffe6, transparent),
+    radial-gradient(ellipse 3% 43%, #dafbffe0, transparent),
+    radial-gradient(circle, #f3ffff 3%, #92ebff8c 20%, #34bdff44 42%, transparent 69%);
+}
+.seat.resting .seat-front {
+  opacity: 0;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.seat.resting > .agent-commend-button { display: none; }
+.seat-light.resting::before {
+  inset: 15%;
+  opacity: 1;
+  box-shadow: 0 0 5px white, 0 0 15px #7ceaff, 0 0 27px #259dff;
+}
+.seat-light.resting::after { opacity: .92; }
+.seat:is(.resting, .returning) .seat-front { transform-origin: 50% var(--seat-point-y); }
+@media (prefers-reduced-motion: no-preference) {
+  .seat.resting .seat-front { animation: seatAbsorb 240ms both; }
+  .seat-light.resting::before { animation: seatShimmer 2.5s ease-in-out; }
+  .seat-light.resting::after { animation: seatFlare 2.5s ease-in-out; }
+  .seat.returning .seat-front { animation: seatExpand 330ms both; }
+  .seat-light.returning::after { animation: seatBurst 360ms ease-out; }
+}
+@keyframes seatAbsorb {
+  0% { opacity: 1; transform: scale(1); }
+  26% { opacity: 1; transform: scale(1.02, 1.035); animation-timing-function: cubic-bezier(.52,0,.82,.38); }
+  83% { opacity: .82; transform: scale(.22, .33); }
+  100% { opacity: 0; transform: scale(.025); }
+}
+@keyframes seatShimmer {
+  0%, 36%, 52%, 88% { transform: scale(.88); opacity: .82; }
+  10%, 45%, 76%, 100% { transform: scale(1.16); opacity: 1; }
+  23%, 55%, 82% { transform: scale(1.05); opacity: .96; }
+  27%, 68%, 93% { transform: scale(.77); opacity: .78; }
+}
+@keyframes seatFlare {
+  0% { opacity: 0; transform: scale(.3); }
+  10%, 46%, 78%, 100% { opacity: 1; transform: rotate(9deg) scale(1.2); }
+  19%, 58%, 83% { opacity: .52; transform: rotate(-8deg) scale(.75); }
+  26%, 64%, 91% { opacity: .94; transform: rotate(1deg) scale(1); }
+  33%, 70% { opacity: .65; transform: rotate(-14deg) scale(.86); }
+}
+@keyframes seatExpand {
+  0% { opacity: 0; transform: scale(.03); animation-timing-function: cubic-bezier(.12,.68,.32,1); }
+  58% { opacity: 1; transform: scale(1.045, 1.07); }
+  79% { opacity: 1; transform: scale(.99, .975); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes seatBurst {
+  from { opacity: 1; transform: scale(.85); }
+  to { opacity: 0; transform: scale(2.35); }
 }
 
 /* ═══════════════ SOLO TERMINAL (M1.5) ═══════════════ */
@@ -1967,8 +1916,8 @@ body::before {
   border: 1px solid rgba(218,214,204,0.075);
   background:
     linear-gradient(180deg, rgba(218,214,204,0.045), rgba(0,0,0,0.11)),
-    rgba(24,24,23,0.32);
-  color: rgba(156,146,130,0.50);
+    rgba(24,24,23,0.94);
+  color: #c2b8a8;
   font: 9px/1 var(--font-mono);
   font-weight: 850;
   letter-spacing: 0;
@@ -1976,11 +1925,10 @@ body::before {
   box-shadow:
     inset 0 1px rgba(255,255,255,0.025),
     0 0 0 1px rgba(17,13,10,0.16);
-  backdrop-filter: blur(6px);
 }
 .ribbon-work-nameplate.target {
   border-color: rgba(218,214,204,0.095);
-  color: rgba(198,189,171,0.54);
+  color: #eee0c4;
   box-shadow:
     inset 0 1px rgba(255,255,255,0.028),
     0 0 0 1px rgba(17,13,10,0.18);
@@ -1989,8 +1937,8 @@ body::before {
   border-color: rgba(238,176,101,0.24);
   background:
     linear-gradient(180deg, rgba(240,177,102,0.10), rgba(35,48,49,0.24)),
-    rgba(21,24,24,0.46);
-  color: rgba(235,200,151,0.74);
+    rgba(21,24,24,0.96);
+  color: #ebc897;
   box-shadow:
     inset 0 1px rgba(255,255,255,0.04),
     0 0 0 1px rgba(17,13,10,0.20),
@@ -3074,14 +3022,11 @@ body::before {
   pointer-events: none;
 }
 .seat.empty .working-hero-orbit {
+  pointer-events: auto;
   left: 50%;
-  top: 50%;
+  top: var(--seat-point-y);
   bottom: auto;
   transform: translate(-50%, -50%);
-}
-.seat.empty.picker-open {
-  border-color: var(--brass-hi);
-  box-shadow: 0 0 22px rgba(218,214,204,0.22);
 }
 
 .shortcut-recruit-layer {
@@ -3473,22 +3418,16 @@ body::before {
 /* Painter remains near the room. Composer target controls live in the
    lowered AgentRibbon above the input area. */
 .stage-tools {
-  flex-shrink: 0;
-  position: relative;
+  position: absolute;
+  inset: 0;
   display: flex;
+  align-items: flex-start;
   gap: 8px;
   padding: 6px 12px 4px;
   z-index: 10;
+  pointer-events: none;
 }
-/* Override the .picker-drawer's default absolute placement when it's
-   nested inside the tools row — it now sits in flex flow. The popover
-   stays absolute relative to the trigger so it still fans out to the
-   right correctly. */
-.stage-tools .picker-drawer {
-  position: relative;
-  top: auto;
-  left: auto;
-}
+.stage-tools > * { pointer-events: auto; }
 .privacy-drawer {
   position: relative;
 }
@@ -3509,25 +3448,10 @@ body::before {
   align-items: center;
   gap: 5px;
 }
-.stage-floating-tools .picker-trigger {
-  position: relative;
-  top: auto;
-  right: auto;
-}
-.group-chat-trigger,
-.project-rules-trigger {
-  gap: 5px;
-  color: var(--brass-hi);
-}
 .project-rules-trigger svg {
   width: 18px;
   height: 18px;
-  opacity: 0.6;
   transform: rotate(-9deg);
-}
-.project-rules-trigger:hover svg,
-.project-rules-trigger.open svg {
-  opacity: 0.9;
 }
 .project-rules-trigger.open {
   border-color: rgba(198,166,96,0.5);
@@ -3536,7 +3460,6 @@ body::before {
 .group-chat-trigger-icon {
   width: 17px;
   height: 17px;
-  opacity: 0.52;
   background: currentColor;
   -webkit-mask: url('../assets/tavern/icons/team-group.svg') center / contain no-repeat;
   mask: url('../assets/tavern/icons/team-group.svg') center / contain no-repeat;
@@ -3553,9 +3476,6 @@ body::before {
   font: 7px/1 var(--font-mono);
   letter-spacing: 0;
   box-shadow: 0 3px 8px rgba(0,0,0,0.26);
-}
-.group-chat-trigger:hover .group-chat-trigger-icon {
-  opacity: 0.86;
 }
 .group-chat-trigger.has-unread {
   color: #ff8a76;
@@ -4032,7 +3952,7 @@ body::before {
   color: var(--text-2); margin: 0 2px;
 }
 
-/* V2 composer dock: lives inside the room column, not across the whole app. */
+/* Transparent edge over the stable .stage surface. Room art ends at the dock. */
 .stage-bottom-dock {
   position: relative;
   z-index: 45;
@@ -20049,38 +19969,32 @@ body::before {
   filter: saturate(0.5);
   cursor: grabbing;
 }
-.seat.drop-target .seat-plate {
-  border: 1px solid rgba(214,167,107,0.65);
-  box-shadow:
-    0 0 0 2px rgba(214,167,107,0.25),
-    0 0 22px rgba(214,167,107,0.28),
-    inset 0 0 0 1px rgba(255,255,255,0.14),
-    1px 3px 0 rgba(0,0,0,0.35),
-    2px 6px 10px rgba(0,0,0,0.45);
-}
-.seat.drop-target::after {
+.seat.drop-target.drop-swap::after {
+  content: "⇄";
   position: absolute;
-  right: -2px;
-  top: -8px;
-  z-index: 6;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  bottom: -5px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 9px;
   border-radius: 999px;
-  border: 1px solid rgba(214,167,107,0.6);
-  background: rgba(24,20,15,0.95);
-  color: var(--brass-bright);
-  font: 12px/1 var(--font-sans);
-  font-weight: 700;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.45);
+  border: 2px solid #342709;
+  background: #ffdc8c;
+  color: #281d0a;
+  font: 700 19px/24px var(--font-sans);
+  box-shadow: 0 2px 5px rgba(0,0,0,0.42);
+  pointer-events: none;
 }
-.seat.drop-target.drop-swap::after { content: "⇄"; }
-.seat.drop-target.drop-move::after { content: "→"; }
+.seat.seat-drag-ghost.over-empty .seat-front {
+  box-shadow: inset 0 0 12px #ffe3a540, 0 0 0 2px #422e18, 0 0 15px #ffe6a0ba;
+}
+.seat-ring:has(.drag-origin) .agent-commend-button {
+  opacity: 0;
+  pointer-events: none;
+}
+.seat.seat-drag-ghost .provider-badge { pointer-events: none; }
 .seat.seat-drag-ghost {
   position: fixed;
+  transform-origin: center;
   left: 0;
   top: 0;
   z-index: 60;

@@ -22,27 +22,28 @@ const copyProbe = fileURLToPath(new URL('./fixtures/route-copy-probe.ts', import
 const groupOf = (models = MODEL_IDS.slice(0,2), defaultModel = 'model-1', threshold = 0.85) => ({
   models: models.map((modelId,i) => ({id:`model-${i+1}`,providerId:PROVIDER,modelId,thinkingLevel:'off',intent:DEFAULT_INTENTS[i] ?? `Fixture intent ${i+1}`})), defaultModel, threshold,
 });
-const setGroup = async (client, group) => assert.equal((await client.command('prompt', {message:`/kota-auto-route ${JSON.stringify(group)}`})).success,true);
+// Rust sends the group and, beside it, the agent's saved manual card in one payload.
+const setGroup = async (client, group, manual) => assert.equal((await client.command('prompt', {message:`/kota-auto-route ${JSON.stringify({group,...(manual?{manual}:{})})}`})).success,true);
 const TEXT = { auth:'Jev authentication failed.', timeout:'Jev did not respond within 3 seconds.', unreachable:'Could not reach Jev.',
   empty:'No models are configured for this Auto String.', exhausted:'The selected model failed for this turn.' };
 async function writeJev(directory,{keyId='key-1'}={}) {
   await mkdir(join(directory,'jev'),{recursive:true,mode:0o700});
   await writeFile(join(directory,'jev','keys.json'),JSON.stringify({schema:1,provider:'typesafe',keys:{typesafe:{key:KEY,keyId}}}),{mode:0o600});
 }
-async function routed(t,{steps,jev=[],group=groupOf(),settings={retry:{enabled:true,maxRetries:3,baseDelayMs:10}},persistent=false,extraExtensions=[],prompts=bundledPrompts,extraProviders={},reasoning=false}) {
+async function routed(t,{steps,jev=[],group=groupOf(),manual,jevKey=true,settings={retry:{enabled:true,maxRetries:3,baseDelayMs:10}},persistent=false,extraExtensions=[],prompts=bundledPrompts,extraProviders={},reasoning=false}) {
   let provider,fakeJev,session,client;
   t.after(async()=>{try{await client?.close();await session?.close();}finally{await provider?.close();await fakeJev?.close();}});
   provider=await createFakeProvider({steps});fakeJev=await createFakeJev({steps:jev});
   session=await createTestSession({baseUrl:provider.baseUrl,extensionPath,extraExtensions,persistent,model:'kota/auto',modelIds:MODEL_IDS,ownedLayout:true,
-    extraArgs:[`--kota-auto-route=${JSON.stringify(group)}`],extraProviders:{typesafe:{baseUrl:fakeJev.baseUrl},...extraProviders},settings,reasoning});
-  await writeJev(session.directory);
+    extraArgs:[`--kota-auto-route=${JSON.stringify({group,...(manual?{manual}:{})})}`],extraProviders:{typesafe:{baseUrl:fakeJev.baseUrl},...extraProviders},settings,reasoning});
+  if(jevKey)await writeJev(session.directory);
   const promptPath=puppeteerPromptPath(session.directory);
   await mkdir(join(session.env.HOME,'Kota/heroes/system-puppeteer'),{recursive:true});
   await writeFile(promptPath,typeof prompts==='string'?prompts:JSON.stringify(prompts));
   client=session.client;
   const facts=(after=0)=>client.records.slice(after).filter(r=>r.type==='extension_ui_request'&&r.method==='notify'&&r.message?.startsWith(ROUTE_CODEC)).map(r=>JSON.parse(r.message.slice(ROUTE_CODEC.length)));
-  const inject=async(id,content=`MARKER_${id}`,details={})=>{
-    const input=envelope(id,'kota.user',content);Object.assign(input.details,details);
+  const inject=async(id,content=`MARKER_${id}`,details={},customType='kota.user')=>{
+    const input=envelope(id,customType,content);Object.assign(input.details,details);
     const {id:request}=client.send('prompt',injectCommand(input));
     assert.equal((await client.waitFor(r=>r.type==='response'&&r.id===request,{timeoutMs:20_000})).success,true);
   };
@@ -51,7 +52,7 @@ async function routed(t,{steps,jev=[],group=groupOf(),settings={retry:{enabled:t
     const assistants=client.records.slice(after).filter(r=>r.type==='message_end'&&r.message.role==='assistant').map(r=>r.message);
     return{assistants,last:assistants.at(-1),facts:facts(after),events:client.records.slice(after)};
   };
-  const send=async(id,content,details)=>{const after=client.records.length;await inject(id,content,details);return settle(after);};
+  const send=async(id,content,details,customType)=>{const after=client.records.length;await inject(id,content,details,customType);return settle(after);};
   const restart=async()=>{
     await client.close();client=new TestRpcClient('pi',session.args,{cwd:session.cwd,env:session.env});
     assert.equal((await client.command('get_state')).success,true);
@@ -94,35 +95,37 @@ test('several fresh messages merge in order before the Unicode 4000-character ca
   const after=r.client.records.length;await r.inject('one');await r.provider.waitForRequest(1);await r.inject('two','😀'.repeat(3000));await r.inject('three','b'.repeat(3000));r.provider.release(1);await r.settle(after);
   assert.equal(r.fakeJev.requests[1].body.state.new_message,`${'😀'.repeat(3000)}\n\n${'b'.repeat(998)}`);
 });
-test('a composer routeModel skips Jev, becomes current, and the next plain input asks Jev from it',{timeout:40_000},async t=>{
-  const r=await routed(t,{steps:[{type:'text',text:'manual'},{type:'text',text:'after'}],jev:[{serious:0.1,casual:0.9}]});
-  const first=await r.send('one','Manual input.',{routeModel:'model-2'});
+test('a saved manual choice skips Jev for every input, bus ones too, is logged once, and Auto again asks Jev from it',{timeout:60_000},async t=>{
+  const r=await routed(t,{manual:'model-2',steps:[{type:'text',text:'manual'},{type:'text',text:'bus'},{type:'text',text:'auto'}],jev:[{serious:0.1,casual:0.9}]});
+  const first=await r.send('one','Composer input.');
   assert.equal(first.last.stopReason,'stop');assert.equal(r.fakeJev.requests.length,0);
   assert.deepEqual(byEvent(first.facts,'selection'),[{schema:1,event:'selection',outcome:'manual',selected:{provider:PROVIDER,model:ALTERNATE,thinkingLevel:'off'},
     candidate:{routeModel:'model-2',provider:PROVIDER,model:ALTERNATE,probability:1},threshold:.85}]);
-  assert.equal(byEvent(first.facts,'decision')[0].selectedModel,'model-2');
-  await r.send('two','Plain input.');
+  const bus=await r.send('two','A teammate wrote on the bus.',{},'kota.bus');
+  assert.equal(r.fakeJev.requests.length,0);assert.equal(byEvent(bus.facts,'selection').length,0);assert.equal(byEvent(bus.facts,'decision')[0].selectedModel,'model-2');
+  await setGroup(r.client,groupOf());await r.send('three','Auto again.');
   assert.equal(r.fakeJev.requests.length,1);assert.equal(r.fakeJev.requests[0].body.state.current_model,'model-2');
-  assert.deepEqual(models(r.provider),[ALTERNATE,ALTERNATE]);assert.deepEqual(byEvent(r.facts(),'selection').map(e=>e.outcome),['manual','retained']);
+  assert.deepEqual(models(r.provider),[ALTERNATE,ALTERNATE,ALTERNATE]);assert.deepEqual(byEvent(r.facts(),'selection').map(e=>e.outcome),['manual','retained']);
 });
-test('a routeModel outside the current group is ignored and Jev decides',{timeout:40_000},async t=>{
+test('a manual choice changed during a turn is acknowledged at once, keeps that turn, and applies from the next input',{timeout:60_000},async t=>{
+  const r=await routed(t,{steps:[{type:'text',text:'first',holdBeforeHeaders:true},{type:'text',text:'next'}],jev:[{serious:0.9,casual:0.1}]});
+  const after=r.client.records.length;await r.inject('one');await r.provider.waitForRequest(1);
+  await setGroup(r.client,groupOf(),'model-2');r.provider.release(1);await r.settle(after);
+  await r.send('two','After the change.');
+  assert.equal(r.fakeJev.requests.length,1);assert.deepEqual(models(r.provider),[MODEL,ALTERNATE]);
+});
+test('without a Jev key Auto is off: every input uses the default model, with no Jev request and no log row',{timeout:40_000},async t=>{
+  const r=await routed(t,{group:groupOf(undefined,'model-2'),jevKey:false,steps:[{type:'text',text:'one'},{type:'text',text:'two'}]});
+  const first=await r.send('one');await r.send('two','Bus input.',{},'kota.bus');
+  assert.equal(first.last.stopReason,'stop');assert.equal(r.fakeJev.requests.length,0);assert.deepEqual(models(r.provider),[ALTERNATE,ALTERNATE]);
+  assert.equal(byEvent(r.facts(),'selection').length,0);assert.equal(byEvent(r.facts(),'error').length,0);
+  assert.deepEqual(byEvent(r.facts(),'decision').map(e=>e.selectedModel),['model-2','model-2']);
+});
+test('a retired per-message routeModel from an older composer is ignored and Jev decides',{timeout:40_000},async t=>{
   const r=await routed(t,{steps:[{type:'text',text:'jev'}],jev:[{serious:0.9,casual:0.1}]});
-  await r.send('one','Stale override.',{routeModel:'model-6'});
+  await r.send('one','Old override.',{routeModel:'model-2'});
   assert.equal(r.fakeJev.requests.length,1);assert.deepEqual(models(r.provider),[MODEL]);
   assert.deepEqual(byEvent(r.facts(),'selection').map(e=>e.outcome),['selected']);
-});
-test('a batch of fresh inputs follows its latest input: its override wins, otherwise Jev decides',{timeout:60_000},async t=>{
-  const r=await routed(t,{steps:[{type:'text',text:'first',holdBeforeHeaders:true},{type:'text',text:'manual batch'}],jev:[{serious:0.9,casual:0.1}]});
-  const after=r.client.records.length;await r.inject('one');await r.provider.waitForRequest(1);
-  await r.inject('two','Earlier override.',{routeModel:'model-1'});await r.inject('three','Latest override.',{routeModel:'model-2'});
-  r.provider.release(1);await r.settle(after);
-  assert.equal(r.fakeJev.requests.length,1);assert.deepEqual(models(r.provider),[MODEL,ALTERNATE]);
-  const s=await routed(t,{steps:[{type:'text',text:'first',holdBeforeHeaders:true},{type:'text',text:'jev batch'}],jev:[{serious:0.9,casual:0.1},{serious:0.05,casual:0.95}]});
-  const later=s.client.records.length;await s.inject('one');await s.provider.waitForRequest(1);
-  await s.inject('two','Earlier override.',{routeModel:'model-2'});await s.inject('three','Latest plain input.');
-  s.provider.release(1);await s.settle(later);
-  assert.equal(s.fakeJev.requests.length,2);assert.equal(s.fakeJev.requests[1].body.state.new_message,'Earlier override.\n\nLatest plain input.');
-  assert.deepEqual(models(s.provider),[MODEL,ALTERNATE]);
 });
 test('compaction uses the latest physical reply and its summary is not classified as new input',{timeout:40_000},async t=>{
   const r=await routed(t,{steps:[{type:'text',text:'first '.repeat(400)},{type:'text',text:'second '.repeat(400)},

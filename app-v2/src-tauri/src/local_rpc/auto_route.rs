@@ -1,11 +1,10 @@
 //! String's per-agent/Hero model group. No global presets or named routes. The virtual model
-//! remains `kota/auto`; a complete group travels to Pi as one JSON flag/command argument.
+//! remains `kota/auto`; a complete group, with the agent's manual choice beside it, travels to Pi
+//! as one JSON flag/command argument. Jev is needed only to route with Auto on, never to save or start.
 use super::{
     auth_protocol::THINKING_LEVELS,
     error::{identifier, LocalError, LocalResult},
-    jev,
     models::{ModelSelection, ResolvedRecruit},
-    owned::OwnedDirectory,
 };
 use serde::{Deserialize, Serialize};
 
@@ -85,9 +84,88 @@ impl Group {
         }
         Ok(())
     }
+}
+
+/// What Pi receives: the group and, beside it, the model every input uses while Auto is off.
+/// Both travel in one payload so a routing decision never sees a group with another group's choice.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Route {
+    pub group: Group,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manual: Option<String>,
+}
+impl Route {
+    pub fn validate(&self) -> LocalResult<()> {
+        self.group.validate()?;
+        match &self.manual {
+            Some(id) if !self.group.models.iter().any(|m| &m.id == id) => Err(LocalError::new("auto_route_invalid")),
+            _ => Ok(()),
+        }
+    }
     pub fn launch_json(&self) -> String {
         serde_json::to_string(self).unwrap()
     }
+}
+
+/// The agent's saved manual String choice, `auto-route-manual` in SHELL.yaml. It names a model and
+/// effort, never a card number: the editor renumbers cards, and a number would silently move the
+/// choice to another model. Hero templates and String templates never carry it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ShellManual {
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub effort: String,
+}
+impl ShellManual {
+    pub fn of(group: &Group, id: &str) -> Option<Self> {
+        group.models.iter().find(|m| m.id == id).map(|m| Self {
+            model: format!("{}/{}", m.provider_id, m.model_id),
+            effort: m.thinking_level.clone(),
+        })
+    }
+    /// The same model and effort first; else the group's only card of that model (an effort edit
+    /// keeps the choice); else none, and Auto applies again.
+    pub fn resolve(&self, group: &Group) -> Option<String> {
+        let (provider, model) = self.model.split_once('/')?;
+        let same = |m: &&RouteModel| m.provider_id == provider && m.model_id == model;
+        if let Some(exact) = group.models.iter().filter(same).find(|m| m.thinking_level == self.effort) {
+            return Some(exact.id.clone());
+        }
+        let mut cards = group.models.iter().filter(same);
+        match (cards.next(), cards.next()) {
+            (Some(only), None) => Some(only.id.clone()),
+            _ => None,
+        }
+    }
+}
+/// A `set_model` request's `manual`: absent keeps the saved choice, `null` turns Auto on, a card
+/// number of the confirmed group saves that model.
+pub(crate) fn requested_manual(request: &serde_json::Value, group: &Group) -> LocalResult<Option<Option<ShellManual>>> {
+    match request.get("manual") {
+        None => Ok(None),
+        Some(serde_json::Value::Null) => Ok(Some(None)),
+        Some(serde_json::Value::String(id)) => ShellManual::of(group, id).map(|m| Some(Some(m))).ok_or_else(|| LocalError::new("auto_route_invalid")),
+        Some(_) => Err(LocalError::new("auto_route_invalid")),
+    }
+}
+/// The card Pi uses for every input: a new choice wins, otherwise the saved one, matched in this group.
+pub(crate) fn manual_for(group: &Group, next: Option<&Option<ShellManual>>, saved: Option<&ShellManual>) -> Option<String> {
+    match next {
+        Some(choice) => choice.as_ref(),
+        None => saved,
+    }.and_then(|m| m.resolve(group))
+}
+/// The card Pi uses, and what to write so the saved choice names exactly that card or nothing
+/// (`None`: SHELL.yaml already says so). A choice no card matches any more is dropped, so a model
+/// added back later does not silently turn Auto off again.
+pub(crate) fn settle_manual(group: &Group, next: Option<Option<ShellManual>>, saved: Option<&ShellManual>)
+    -> (Option<String>, Option<Option<ShellManual>>) {
+    let id = manual_for(group, next.as_ref(), saved);
+    let store = id.as_deref().and_then(|id| ShellManual::of(group, id));
+    let write = (store.as_ref() != saved).then_some(store);
+    (id, write)
 }
 
 /// YAML keeps provider/model joined, with only the first slash separating them. Old pair
@@ -158,27 +236,24 @@ impl From<&Group> for ShellGroup {
     }
 }
 
-pub(crate) fn gate(owned: &OwnedDirectory, group: Option<&Group>) -> LocalResult<Group> {
+/// Shape only. Without Jev the agent stays on one model (its manual choice or the default model),
+/// so neither saving nor starting asks for a Jev key.
+pub(crate) fn gate(group: Option<&Group>) -> LocalResult<Group> {
     let group = group.ok_or_else(|| LocalError::new("auto_route_models_required"))?;
     group.validate()?;
-    jev::gate(owned)?;
     Ok(group.clone())
 }
 pub(crate) fn choose(
-    owned: &OwnedDirectory,
     requested: &Group,
     saved: Option<&Group>,
     resolve: impl FnMut(&ModelSelection, &str) -> LocalResult<ResolvedRecruit>,
 ) -> LocalResult<ResolvedRecruit> {
-    gate(owned, Some(requested))?;
+    gate(Some(requested))?;
     let group = confirm(requested, saved, resolve)?;
-    resolved(owned, Some(&group))
+    resolved(Some(&group))
 }
-pub(crate) fn resolved(
-    owned: &OwnedDirectory,
-    group: Option<&Group>,
-) -> LocalResult<ResolvedRecruit> {
-    let group = gate(owned, group)?;
+pub(crate) fn resolved(group: Option<&Group>) -> LocalResult<ResolvedRecruit> {
+    let group = gate(group)?;
     Ok(ResolvedRecruit {
         schema: 1,
         provider_id: PROVIDER.into(),

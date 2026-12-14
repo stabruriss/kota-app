@@ -31,7 +31,7 @@ test('all seven sources preserve original content and routing metadata', () => {
   }
 });
 
-test('a composer routeModel is an optional ID-shaped detail and survives parsing unchanged', () => {
+test('a retired routeModel from an older composer is still an optional ID-shaped detail and survives parsing unchanged', () => {
   const input = envelope('msg-route');
   input.details.routeModel = 'model-2';
   assert.deepEqual(parseInjection(JSON.stringify(input)), input);

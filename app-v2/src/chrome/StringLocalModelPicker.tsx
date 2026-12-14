@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { catalogModel, type LocalModelCatalog } from '../lib/local-auth';
 import type { JevSettings } from '../lib/jev';
 import { AUTO_ROUTE_MODEL, stringDraftToGroup, stringErrorText, stringGroupToDraft,
-  type AutoRouteGroup, type StringRoutingDraft } from '../lib/string-routing';
+  type AutoRouteGroup, type StringRoutingDraft, AUTO_STRING_NO_JEV_COPY } from '../lib/string-routing';
 import { LocalModelPicker, localCatalogChoices, localModelName, type LocalModelChoice } from './LocalModelPicker';
 import { StringRoutingEditor } from './StringRoutingEditor';
 import { loadProjectAgentDetail } from '../pty-client';
@@ -146,11 +146,11 @@ export function StringLocalModelPicker({ ownerKey, owner, surface, model, group,
       onSelect={choice => { setDraft(stringGroupToDraft(latest.current.group)); onValidityChange?.(true); setError(null); onSelect(choice); }}
       autoRoute={{ ready, rejected, checking: jev.loading, unavailable: jev.failed, summary: summary?.length ? <>{summary}</> : undefined,
         onEdit: openEditor, onSettings: onJevSettings }} />
-    {model === AUTO_ROUTE_MODEL && !ready && <p className="local-model-warning" role="status">{jev.loading ? 'Checking Jev…' : jev.failed ? 'Jev settings unavailable. Retry in Puppeteer.' : rejected ? 'Jev key rejected. Update it in Puppeteer.' : 'Set up Jev to use Auto String'} <button type="button" className="local-model-text" onClick={onJevSettings}>Jev settings</button></p>}
-    {model === AUTO_ROUTE_MODEL && surface !== 'profile' && <button type="button" className="local-model-text string-edit-routing" disabled={disabled || !ready || saving}
+    {model === AUTO_ROUTE_MODEL && !ready && <p className={rejected ? 'local-model-warning' : 'local-model-note'} role="status">{jev.loading ? 'Checking Jev…' : jev.failed ? 'Jev settings unavailable. Retry in Puppeteer.' : rejected ? 'Jev key rejected. Update it in Puppeteer.' : AUTO_STRING_NO_JEV_COPY} <button type="button" className="local-model-text" onClick={onJevSettings}>Jev settings</button></p>}
+    {model === AUTO_ROUTE_MODEL && surface !== 'profile' && <button type="button" className="local-model-text string-edit-routing" disabled={disabled || saving}
       onClick={openEditor}>Edit routing</button>}
     {error && !editing && <p className="local-model-warning" role="status">{error}</p>}
-    {editing && <StringRoutingEditor draft={draft} catalog={catalog} owner={owner} surface={surface} enabled={ready && !disabled} applySource={applySource}
+    {editing && <StringRoutingEditor draft={draft} catalog={catalog} owner={owner} surface={surface} enabled={!disabled} applySource={applySource}
       busy={busy || saving} error={error} ruleFile={ruleFile} ruleFileDirty={ruleFileDirty || saving || JSON.stringify(draft) !== savedDraft.current} onRuleFilePrepared={readRuleFile} onChange={update} onClose={closeEditor} onCatalogOpen={onOpen} returnFocus={modelTrigger} />}
   </>;
 }

@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { Stage } from '../chrome/Stage';
 import { TopBar } from '../chrome/TopBar';
 import type { Centerpiece } from '../chrome/Hearth';
-import type { DeskTheme, RoomTheme } from '../chrome/ColorPicker';
+import type { RoomTheme } from '../lib/room-layout';
 import '../styles/kota-tokens.css';
 import '../styles/canvas.css';
 import './project-settings-preview.css';
@@ -186,9 +186,6 @@ function Preview() {
   const [emails, setEmails] = useState<Record<string, string | null>>({});
   const [centerpiece, setCenterpiece] = useState<Centerpiece>('fire');
   const [roomTheme, setRoomTheme] = useState<RoomTheme>('classic');
-  const [deskTheme, setDeskTheme] = useState<DeskTheme>('warm');
-  const [roomColor, setRoomColor] = useState('#C5BBAA');
-  const [deskColor, setDeskColor] = useState('#AAA397');
   const project = PROJECTS.find(value => value.id === projectId)!;
 
   useLayoutEffect(() => {
@@ -222,15 +219,9 @@ function Preview() {
           targetAgent={null}
           onOpenAgent={noop}
           centerpiece={centerpiece}
-          roomColor={roomColor}
-          deskColor={deskColor}
           roomTheme={roomTheme}
-          deskTheme={deskTheme}
           onChangeCenter={setCenterpiece}
-          onChangeRoom={setRoomColor}
-          onChangeDesk={setDeskColor}
           onChangeRoomTheme={setRoomTheme}
-          onChangeDeskTheme={setDeskTheme}
           composer={<div className="ps-mock-composer"><span>Message the room…</span><span className="ps-mock-send" aria-hidden>↑</span></div>}
         />
         {toolbarSlot && createPortal(

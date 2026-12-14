@@ -166,8 +166,8 @@ it('holds a Dance desktop seat’s single click for 220 ms, while double/right c
   vi.useFakeTimers(); const open = vi.fn(), double = vi.fn(), menu = vi.fn();
   const props: StageProps = { sceneKey: 'conversation', liveAgents: new Set(), targetAgent: null, danceActive: true,
     tableSlots: agents.map(agent => agent.id), onOpenAgent: open, onDblClickAgent: double, onAgentContextMenu: menu,
-    centerpiece: 'fire', roomColor: '#2b2c2f', deskColor: '#6d5241', roomTheme: 'classic', deskTheme: 'warm',
-    onChangeCenter: vi.fn(), onChangeRoom: vi.fn(), onChangeDesk: vi.fn(), onChangeRoomTheme: vi.fn(), onChangeDeskTheme: vi.fn(),
+    centerpiece: 'fire', roomTheme: 'classic',
+    onChangeCenter: vi.fn(), onChangeRoomTheme: vi.fn(),
     agentMeta: Object.fromEntries(agents.map(agent => [agent.id, { name: agent.name, emoji: '', role: '', hue: '' }])),
   };
   const view = render(<Stage {...props} />);

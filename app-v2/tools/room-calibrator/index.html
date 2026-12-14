@@ -1,0 +1,2757 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>房间标定与预览 · 摆法甲</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #111316;
+      --panel: #171a1f;
+      --panel-2: #1e2229;
+      --line: rgba(226, 220, 206, 0.14);
+      --line-hi: rgba(226, 220, 206, 0.30);
+      --text: #ece7dc;
+      --text-2: #b4afa3;
+      --text-3: #837f76;
+      --accent: #e0c48b;
+      --accent-soft: rgba(224, 196, 139, 0.16);
+      --cyan: #82c8e8;
+      --cyan-soft: rgba(130, 200, 232, 0.18);
+      --amber: #f0b15d;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+      --r-xs: 4px;
+      --r-sm: 6px;
+      --r-md: 8px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font: 13px/1.45 var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input {
+      font: inherit;
+      color: inherit;
+    }
+    button {
+      cursor: pointer;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.04);
+      border-radius: var(--r-sm);
+      padding: 5px 10px;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+    button:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.09);
+      border-color: var(--line-hi);
+    }
+    button:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+    button.primary {
+      background: rgba(224, 196, 139, 0.18);
+      border-color: rgba(224, 196, 139, 0.50);
+      color: #f6e7c6;
+      font-weight: 600;
+    }
+    button.primary:hover:not(:disabled) {
+      background: rgba(224, 196, 139, 0.28);
+      border-color: rgba(224, 196, 139, 0.75);
+    }
+    button.active {
+      background: var(--accent-soft);
+      border-color: rgba(224, 196, 139, 0.62);
+      color: #f6e7c6;
+      font-weight: 600;
+    }
+    input[type="number"] {
+      width: 100%;
+      min-width: 0;
+      padding: 4px 7px;
+      border-radius: var(--r-xs);
+      border: 1px solid var(--line);
+      background: rgba(0, 0, 0, 0.34);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text);
+    }
+    input[type="number"]:focus {
+      outline: 1px solid var(--accent);
+      border-color: var(--accent);
+    }
+    input[type="range"] {
+      width: 100%;
+      margin: 0;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .app-shell {
+      display: grid;
+      grid-template-rows: 48px minmax(0, 1fr);
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* ═══════════════ TOP BAR ═══════════════ */
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+      min-width: 0;
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 9px;
+      min-width: 0;
+      white-space: nowrap;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      color: var(--accent);
+    }
+    .brand span {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-3);
+    }
+    .room-select {
+      max-width: 210px;
+      padding: 4px 8px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--line-hi);
+      background: rgba(0, 0, 0, 0.38);
+      color: var(--text);
+      font: 12px/1.3 var(--font-sans);
+      cursor: pointer;
+    }
+    .room-select:focus {
+      outline: 1px solid var(--accent);
+      border-color: var(--accent);
+    }
+    .room-select[hidden] { display: none; }
+    .mode-tabs {
+      display: inline-flex;
+      padding: 3px;
+      gap: 3px;
+      border-radius: var(--r-md);
+      background: rgba(0, 0, 0, 0.36);
+      border: 1px solid var(--line);
+    }
+    .mode-tabs button {
+      border: 0;
+      background: transparent;
+      padding: 4px 14px;
+      border-radius: 5px;
+      font-size: 12.5px;
+      color: var(--text-2);
+    }
+    .mode-tabs button.active {
+      background: rgba(224, 196, 139, 0.22);
+      color: #f6e7c6;
+      box-shadow: inset 0 0 0 1px rgba(224, 196, 139, 0.42);
+    }
+    .file-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .file-actions button {
+      font-size: 12px;
+      padding: 5px 10px;
+    }
+
+    /* ═══════════════ WORKSPACE VIEWS ═══════════════ */
+    .view-pane {
+      display: grid;
+      min-height: 0;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .view-pane[hidden] { display: none; }
+    #view-calibrate {
+      grid-template-columns: minmax(0, 1fr) 344px;
+    }
+    #view-preview {
+      grid-template-columns: minmax(0, 1fr) 396px;
+    }
+
+    .canvas-column {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      min-width: 0;
+      min-height: 0;
+      background: #0d0f12;
+      position: relative;
+    }
+    .sub-toolbar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 8px 12px;
+      background: rgba(23, 26, 31, 0.92);
+      border-bottom: 1px solid var(--line);
+      font-size: 12px;
+    }
+    .seg-group {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 3px;
+      padding: 2px;
+      border-radius: var(--r-sm);
+      background: rgba(0, 0, 0, 0.36);
+      border: 1px solid var(--line);
+    }
+    .seg-group button {
+      border: 0;
+      background: transparent;
+      padding: 4px 10px;
+      font-size: 12px;
+      color: var(--text-2);
+      border-radius: 4px;
+    }
+    .seg-group button.active {
+      background: rgba(224, 196, 139, 0.22);
+      color: #f6e7c6;
+      box-shadow: inset 0 0 0 1px rgba(224, 196, 139, 0.40);
+    }
+    .toolbar-sep {
+      width: 1px;
+      height: 18px;
+      background: var(--line);
+    }
+    .toolbar-spacer { flex: 1; }
+    .mini-btn {
+      padding: 4px 8px;
+      font-size: 11.5px;
+    }
+    .mono-pill {
+      padding: 3px 7px;
+      border-radius: var(--r-xs);
+      background: rgba(0, 0, 0, 0.34);
+      border: 1px solid var(--line);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-2);
+    }
+
+    /* ═══════════════ CALIBRATE CANVAS ═══════════════ */
+    .cal-viewport {
+      position: relative;
+      overflow: hidden;
+      min-width: 0;
+      min-height: 0;
+      background-color: #0e1014;
+      background-image:
+        radial-gradient(rgba(226, 220, 206, 0.09) 1px, transparent 1px);
+      background-size: 18px 18px;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .cal-viewport.tool-image { cursor: grab; }
+    .cal-viewport.tool-image.dragging { cursor: grabbing; }
+    .cal-viewport.tool-point { cursor: crosshair; }
+    .cal-viewport.space-pan { cursor: grab !important; }
+    .cal-viewport.space-pan.dragging { cursor: grabbing !important; }
+
+    .cal-world {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 0;
+      height: 0;
+      transform-origin: 0 0;
+    }
+    .cal-image-layer {
+      position: absolute;
+      left: 0;
+      top: 0;
+      pointer-events: none;
+    }
+    .cal-image-layer img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      max-width: none;
+      pointer-events: none;
+      user-select: none;
+    }
+    .cal-image-placeholder {
+      width: 100%;
+      height: 100%;
+      border: 1.5px dashed rgba(130, 200, 232, 0.45);
+      background:
+        repeating-linear-gradient(
+          45deg,
+          rgba(130, 200, 232, 0.04),
+          rgba(130, 200, 232, 0.04) 16px,
+          rgba(255, 255, 255, 0.015) 16px,
+          rgba(255, 255, 255, 0.015) 32px
+        );
+      display: grid;
+      place-items: center;
+      color: var(--cyan);
+      font-family: var(--font-mono);
+      font-size: 20px;
+      letter-spacing: 0.5px;
+    }
+
+    /* Fixed 1120x660 reference scene frame */
+    .scene-frame {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1120px;
+      height: 660px;
+      border: 2px dashed rgba(130, 200, 232, 0.78);
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+      pointer-events: none;
+    }
+    .scene-frame-label {
+      position: absolute;
+      left: 0;
+      top: -28px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      background: rgba(14, 18, 24, 0.86);
+      border: 1px solid rgba(130, 200, 232, 0.52);
+      color: var(--cyan);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    .scene-center-cross {
+      position: absolute;
+      left: 560px;
+      top: 330px;
+      width: 24px;
+      height: 24px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+    .scene-center-cross::before,
+    .scene-center-cross::after {
+      content: "";
+      position: absolute;
+      background: rgba(130, 200, 232, 0.55);
+    }
+    .scene-center-cross::before { left: 11px; top: 0; width: 2px; height: 24px; }
+    .scene-center-cross::after { left: 0; top: 11px; width: 24px; height: 2px; }
+
+    /* Drop-point safe zone rectangle (x 72..1048, y 383..702 in scene units) */
+    .safe-zone-frame {
+      position: absolute;
+      border: 2px dashed rgba(108, 214, 152, 0.86);
+      background: rgba(108, 214, 152, 0.045);
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+      pointer-events: none;
+    }
+    .safe-zone-label {
+      position: absolute;
+      left: 6px;
+      top: 4px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: rgba(12, 24, 18, 0.84);
+      border: 1px solid rgba(108, 214, 152, 0.55);
+      color: #a6efc2;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    /* Optional classic proportion guide cards */
+    .guide-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    .guide-layer[hidden] { display: none; }
+    .guide-card {
+      position: absolute;
+      width: var(--card-w);
+      height: var(--card-h);
+      transform: translate(-50%, calc(-100% - var(--card-lift)));
+      border: 1.5px dashed rgba(255, 255, 255, 0.34);
+      border-radius: 10px;
+      background: rgba(0, 0, 0, 0.14);
+      display: grid;
+      place-items: center;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.45);
+    }
+    .guide-center {
+      position: absolute;
+      left: 560px;
+      top: 428px;
+      width: var(--center-size);
+      height: var(--center-size);
+      transform: translate(-50%, -100%);
+      border: 1.5px dashed rgba(240, 177, 93, 0.42);
+      border-radius: 8px;
+      display: grid;
+      place-items: center;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: rgba(240, 177, 93, 0.55);
+    }
+
+    /* Placed seat placeholder cards & pins (shared look between Calibrate and Preview) */
+    .cal-markers-layer {
+      position: absolute;
+      left: 0;
+      top: 0;
+      pointer-events: none;
+    }
+    .seat-placeholder {
+      position: absolute;
+      width: var(--card-w);
+      height: var(--card-h);
+      transform-origin: 50% 100%;
+      transform: translate(-50%, -100%) translateY(calc(-1 * var(--card-lift)));
+      border-radius: 12px;
+      border: 1.5px solid rgba(255, 255, 255, 0.58);
+      background:
+        linear-gradient(155deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03) 48%, rgba(255, 255, 255, 0.08)),
+        rgba(0, 0, 0, var(--card-black, 0.4));
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.25),
+        0 6px 16px rgba(0, 0, 0, 0.32);
+      color: #ffffff;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 4px;
+      padding: 10px 12px;
+      pointer-events: none;
+    }
+    .seat-placeholder.selected {
+      border-color: var(--accent);
+      box-shadow:
+        0 0 0 2px rgba(224, 196, 139, 0.45),
+        0 8px 20px rgba(0, 0, 0, 0.42);
+    }
+    .seat-placeholder.clipped {
+      border-style: dashed;
+      border-color: #f3a469;
+    }
+    .seat-placeholder.overlapped {
+      box-shadow: inset 0 0 0 2px rgba(243, 164, 105, 0.85), 0 6px 16px rgba(0, 0, 0, 0.34);
+    }
+    .seat-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .seat-card-badge {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+    }
+    .seat-card-key {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.78);
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+    }
+    .seat-card-sample {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.3px;
+      color: rgba(255, 255, 255, 0.94);
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.88);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .seat-card-stem {
+      position: absolute;
+      left: 50%;
+      bottom: calc(-1 * var(--card-lift));
+      width: 2px;
+      height: var(--card-lift);
+      transform: translateX(-50%);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.55), rgba(224, 196, 139, 0.92));
+      pointer-events: none;
+    }
+
+    .center-placeholder {
+      position: absolute;
+      width: var(--center-size);
+      height: var(--center-size);
+      transform-origin: 50% 100%;
+      transform: translate(-50%, -100%) scale(var(--effect-size, 1));
+      border: 2px dashed rgba(204, 134, 40, 0.92);
+      border-radius: 10px;
+      background: radial-gradient(circle at 50% 62%, rgba(28, 20, 10, 0.34), rgba(28, 20, 10, 0.12) 72%);
+      box-shadow: inset 0 0 0 1px rgba(255, 224, 168, 0.28);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      color: #fff0cc;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      pointer-events: none;
+    }
+    .center-placeholder.selected {
+      border-style: solid;
+      box-shadow: 0 0 0 2px rgba(240, 177, 93, 0.42);
+    }
+    .center-placeholder.overlap-hint {
+      border-color: rgba(130, 200, 232, 0.90);
+      box-shadow: inset 0 0 0 1px rgba(130, 200, 232, 0.55);
+    }
+
+    /* Draggable drop-point pins on calibrate canvas */
+    .point-pin {
+      position: absolute;
+      width: 24px;
+      height: 24px;
+      margin-left: -12px;
+      margin-top: -12px;
+      border-radius: 999px;
+      border: 2px solid #ffffff;
+      background: #1d4e66;
+      color: #ffffff;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.72);
+      pointer-events: auto;
+      cursor: move;
+      z-index: 4;
+    }
+    .point-pin.center-pin {
+      width: 26px;
+      height: 26px;
+      margin-left: -13px;
+      margin-top: -13px;
+      background: #9a5d14;
+      border-color: #ffe3ae;
+      font-size: 10px;
+      z-index: 5;
+    }
+    .point-pin.selected {
+      background: #c78f2e;
+      border-color: #fff6dc;
+      box-shadow: 0 0 0 4px rgba(224, 196, 139, 0.36), 0 3px 10px rgba(0, 0, 0, 0.8);
+      z-index: 6;
+    }
+    .cal-viewport.tool-image .point-pin {
+      pointer-events: none;
+      opacity: 0.85;
+    }
+    /* Temporarily hide pin labels/fill so the underlying image drop point is unobstructed */
+    .cal-viewport.hide-pin-labels .point-pin {
+      background: transparent;
+      color: transparent;
+      border-width: 1.5px;
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.72);
+    }
+    .cal-viewport.hide-pin-labels .point-pin.selected {
+      background: transparent;
+      box-shadow: 0 0 0 2px rgba(224, 196, 139, 0.65), 0 0 0 1px rgba(0, 0, 0, 0.8);
+    }
+
+    /* Empty-state drop prompt */
+    .empty-overlay {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .empty-overlay[hidden] { display: none; }
+    .empty-card {
+      pointer-events: auto;
+      max-width: 420px;
+      padding: 24px 26px;
+      border-radius: 12px;
+      border: 1.5px dashed var(--line-hi);
+      background: rgba(23, 26, 31, 0.94);
+      text-align: center;
+      display: grid;
+      gap: 10px;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.55);
+    }
+    .empty-card h2 {
+      margin: 0;
+      font-size: 15px;
+      color: var(--accent);
+    }
+    .empty-card p {
+      margin: 0;
+      color: var(--text-2);
+      font-size: 12.5px;
+    }
+    .empty-card .btn-row {
+      display: flex;
+      justify-content: center;
+      gap: 8px;
+      margin-top: 4px;
+    }
+
+    .drop-active-veil {
+      position: fixed;
+      inset: 0;
+      background: rgba(16, 22, 28, 0.72);
+      border: 3px dashed var(--accent);
+      display: none;
+      place-items: center;
+      z-index: 999;
+      pointer-events: none;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    body.drag-over .drop-active-veil { display: grid; }
+
+    /* Bottom status bar */
+    .status-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 6px 12px;
+      background: var(--panel);
+      border-top: 1px solid var(--line);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-2);
+      min-height: 30px;
+    }
+    .status-msg {
+      color: var(--accent);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* ═══════════════ PREVIEW WORKSPACE (PLAN A) ═══════════════ */
+    .preview-viewport {
+      display: flex;
+      min-width: 0;
+      min-height: 0;
+      overflow: auto;
+      padding: 18px;
+      background-color: #0e1014;
+      background-image:
+        radial-gradient(rgba(226, 220, 206, 0.08) 1px, transparent 1px);
+      background-size: 16px 16px;
+    }
+    .preview-paper {
+      flex: none;
+      margin: auto;
+      position: relative;
+      overflow: hidden;
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(226, 220, 206, 0.28);
+      background: #0a0b0d;
+    }
+    .preview-stage {
+      position: absolute;
+      left: 0;
+      top: 0;
+      overflow: hidden;
+      transform-origin: 0 0;
+      transform: scale(var(--preview-zoom, 1));
+      isolation: isolate;
+      background: #120f0d;
+    }
+    .rt-scene-fit {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+    .rt-scene {
+      flex: none;
+      width: 1120px;
+      height: 660px;
+      position: relative;
+      transform: translateY(-72px) scale(var(--rt-scale, 1));
+      transform-origin: center center;
+    }
+    .room-map {
+      position: absolute;
+    }
+    .room-map img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      max-width: none;
+      pointer-events: none;
+      user-select: none;
+    }
+    .preview-seat-ring {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    .preview-seat-dot {
+      position: absolute;
+      width: 10px;
+      height: 10px;
+      margin-left: -5px;
+      margin-top: -5px;
+      border-radius: 999px;
+      background: rgba(240, 177, 93, 0.92);
+      border: 1.5px solid #ffffff;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+      pointer-events: none;
+    }
+    .preview-stage.hide-guides .preview-seat-dot,
+    .preview-stage.hide-guides .seat-card-stem {
+      display: none;
+    }
+    .custom-size-form {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .custom-size-form input {
+      width: 66px;
+      padding: 3px 6px;
+    }
+
+    /* ═══════════════ RIGHT INSPECTOR / TELEMETRY SIDEBAR ═══════════════ */
+    .sidebar {
+      height: 100%;
+      overflow-y: auto;
+      background: var(--panel);
+      border-left: 1px solid var(--line);
+      padding: 12px 13px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+    .card-box {
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .sec-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .sec-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+      letter-spacing: 0.3px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .sec-meta {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-3);
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .next-step-banner {
+      padding: 7px 9px;
+      border-radius: var(--r-sm);
+      background: rgba(224, 196, 139, 0.10);
+      border: 1px solid rgba(224, 196, 139, 0.32);
+      color: #f3e2bc;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+    .btn-row-4 {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px;
+    }
+    .btn-row-4 button {
+      padding: 4px 4px;
+      font-size: 11px;
+      text-align: center;
+    }
+
+    /* 9-point list */
+    .point-list {
+      display: grid;
+      gap: 3px;
+    }
+    .point-row {
+      display: grid;
+      grid-template-columns: 58px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 7px;
+      border-radius: var(--r-xs);
+      border: 1px solid transparent;
+      background: rgba(0, 0, 0, 0.22);
+      cursor: pointer;
+      font-size: 11.5px;
+      text-align: left;
+    }
+    .point-row:hover {
+      background: rgba(255, 255, 255, 0.05);
+      border-color: var(--line);
+    }
+    .point-row.selected {
+      background: rgba(224, 196, 139, 0.14);
+      border-color: rgba(224, 196, 139, 0.56);
+    }
+    .point-row.center-row .point-tag {
+      color: #ffd591;
+    }
+    .point-tag {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 11px;
+      color: var(--cyan);
+    }
+    .point-coords {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .point-coords.unset {
+      color: var(--text-3);
+      font-family: var(--font-sans);
+    }
+    .point-uv {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-3);
+    }
+
+    .selected-nudge {
+      display: grid;
+      grid-template-columns: auto 1fr auto 1fr;
+      align-items: center;
+      gap: 6px;
+      padding-top: 6px;
+      border-top: 1px solid var(--line);
+      font-size: 11px;
+      color: var(--text-2);
+    }
+    .field-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .field-label {
+      display: grid;
+      gap: 3px;
+      font-size: 11px;
+      color: var(--text-2);
+    }
+    .slider-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 68px;
+      align-items: center;
+      gap: 8px;
+    }
+    .chip-row {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .chip-row button {
+      padding: 3px 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+    .note-text {
+      margin: 0;
+      font-size: 11px;
+      line-height: 1.45;
+      color: var(--text-3);
+    }
+
+    /* Telemetry readout grid */
+    .metric-list {
+      display: grid;
+      gap: 6px;
+    }
+    .metric-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 10px;
+      padding: 6px 8px;
+      border-radius: var(--r-xs);
+      background: rgba(0, 0, 0, 0.25);
+      border: 1px solid rgba(226, 220, 206, 0.08);
+    }
+    .metric-label {
+      font-size: 11.5px;
+      color: var(--text-2);
+      flex-shrink: 0;
+    }
+    .metric-value {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      text-align: right;
+    }
+    .metric-sub {
+      display: block;
+      margin-top: 2px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 400;
+      color: var(--text-3);
+    }
+
+    /* Multi-preset summary table */
+    .preset-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+    }
+    .preset-table th,
+    .preset-table td {
+      padding: 5px 4px;
+      border-bottom: 1px solid var(--line);
+      text-align: right;
+      white-space: nowrap;
+    }
+    .preset-table th {
+      color: var(--text-3);
+      font-weight: 600;
+      font-family: var(--font-sans);
+      font-size: 10.5px;
+    }
+    .preset-table th:first-child,
+    .preset-table td:first-child {
+      text-align: left;
+    }
+    .preset-table tbody tr {
+      cursor: pointer;
+    }
+    .preset-table tbody tr:hover {
+      background: rgba(255, 255, 255, 0.05);
+    }
+    .preset-table tbody tr.active {
+      background: rgba(224, 196, 139, 0.14);
+      color: #f6e7c6;
+    }
+
+    .hidden-input { display: none; }
+  </style>
+</head>
+<body>
+  <div class="drop-active-veil">松开以载入房间图或标定 JSON</div>
+
+  <input class="hidden-input" type="file" id="input-image" accept="image/*" />
+  <input class="hidden-input" type="file" id="input-json" accept=".json,application/json" />
+
+  <div class="app-shell">
+    <!-- ═══════════════ TOP BAR ═══════════════ -->
+    <header class="top-bar">
+      <div class="brand">
+        <h1>房间标定与预览</h1>
+        <span>摆法甲 · 1120×660</span>
+        <select class="room-select" id="room-select" aria-label="切换房间" hidden></select>
+      </div>
+
+      <nav class="mode-tabs" role="tablist" aria-label="工作模式">
+        <button type="button" role="tab" id="tab-calibrate" class="active" aria-selected="true">1. 标定</button>
+        <button type="button" role="tab" id="tab-preview" aria-selected="false">2. 预览（摆法甲）</button>
+      </nav>
+
+      <div class="file-actions">
+        <button type="button" id="btn-load-image">载入房间图</button>
+        <button type="button" id="btn-import-json">导入 JSON</button>
+        <button type="button" id="btn-copy-json">复制 JSON</button>
+        <button type="button" class="primary" id="btn-export-json">导出 JSON</button>
+      </div>
+    </header>
+
+    <!-- ═══════════════ VIEW 1: CALIBRATE ═══════════════ -->
+    <section class="view-pane" id="view-calibrate">
+      <div class="canvas-column">
+        <div class="sub-toolbar">
+          <div class="seg-group" role="group" aria-label="画布工具">
+            <button type="button" id="tool-image" class="active" title="拖动或滚轮调整房间图相对 1120×660 场景框的大小和位置 (快捷键 1)">调图</button>
+            <button type="button" id="tool-point" title="按顺序点 8 个座位落点与 1 个动画落点，拖动微调 (快捷键 2)">标点</button>
+          </div>
+
+          <span class="toolbar-sep"></span>
+
+          <button type="button" class="mini-btn" id="btn-view-out" title="缩小画布视口">−</button>
+          <span class="mono-pill" id="cal-zoom-label">100%</span>
+          <button type="button" class="mini-btn" id="btn-view-in" title="放大画布视口">+</button>
+          <button type="button" class="mini-btn" id="btn-view-fit">适应画布</button>
+
+          <span class="toolbar-sep"></span>
+
+          <button type="button" class="mini-btn active" id="btn-toggle-guide" title="在 1120×660 框内叠放标准座位与动画槽尺寸参考框">参考卡轮廓</button>
+          <button type="button" class="mini-btn" id="btn-toggle-pin-labels" title="临时隐藏圆点编号与填充，露出身下底图落点 (快捷键 H)">隐藏编号</button>
+          <span class="toolbar-spacer"></span>
+          <span class="mono-pill" id="cal-tool-hint">左键拖图 · 滚轮缩图 · 空格拖视口</span>
+        </div>
+
+        <div class="cal-viewport tool-image" id="cal-viewport">
+          <div class="cal-world" id="cal-world">
+            <div class="cal-image-layer" id="cal-image-layer" hidden></div>
+            <div class="scene-frame" aria-hidden="true">
+              <div class="scene-frame-label">1120 × 660 基准场景框</div>
+              <div class="scene-center-cross"></div>
+              <div class="safe-zone-frame" id="safe-zone-frame">
+                <div class="safe-zone-label" id="safe-zone-label">落点安全区 x 72–1048 · y 383–702</div>
+              </div>
+              <div class="guide-layer" id="guide-layer"></div>
+            </div>
+            <div class="cal-markers-layer" id="cal-markers-layer"></div>
+          </div>
+
+          <div class="empty-overlay" id="cal-empty">
+            <div class="empty-card">
+              <h2>载入一张房间图开始标定</h2>
+              <p>支持直接把房间图（PNG / WebP / JPG）或已有标定 JSON 拖进窗口，也可点击下方按钮选择本地文件。</p>
+              <div class="btn-row">
+                <button type="button" class="primary" id="empty-pick-image">选择房间图</button>
+                <button type="button" id="empty-pick-json">导入已有 JSON</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="status-bar">
+          <span id="cal-cursor-readout">图坐标：— · 场景坐标：—</span>
+          <span class="status-msg" id="status-msg">就绪</span>
+        </div>
+      </div>
+
+      <aside class="sidebar" aria-label="标定参数面板">
+        <!-- 1. Image & Geometry -->
+        <div class="card-box">
+          <div class="sec-head">
+            <span class="sec-title">房间图与场景对齐</span>
+            <span class="sec-meta" id="img-dim-meta">未载入</span>
+          </div>
+          <div class="field-label">
+            <span>底图比例 unitsPerPixel（场景单位 / 原图像素）</span>
+            <div class="slider-row">
+              <input type="range" id="range-upp" min="0.30" max="4.00" step="0.005" value="1.6" />
+              <input type="number" id="num-upp" min="0.1" max="10" step="0.01" value="1.6" />
+            </div>
+          </div>
+          <div class="field-grid">
+            <label class="field-label">
+              <span>动画落点场景 X（centerInScene）</span>
+              <input type="number" id="num-center-scene-x" step="0.5" value="560" />
+            </label>
+            <label class="field-label">
+              <span>动画落点场景 Y（centerInScene）</span>
+              <input type="number" id="num-center-scene-y" step="0.5" value="428" />
+            </label>
+          </div>
+          <div class="chip-row">
+            <button type="button" id="btn-center-scene-x">动画落点水平居中</button>
+            <button type="button" id="btn-fit-scene-img">按场景重置大小</button>
+          </div>
+          <p class="note-text" id="scene-img-size-meta">场景内图尺寸：—</p>
+        </div>
+
+        <!-- 2. Nine Drop Points -->
+        <div class="card-box">
+          <div class="sec-head">
+            <span class="sec-title">9 个落点（1–8 座位 + 动画落点）</span>
+            <span class="sec-meta" id="points-progress">0 / 9</span>
+          </div>
+          <div class="next-step-banner" id="next-step-banner">载入房间图后，切到「标点」按顺序点击 1–8 座位与动画落点。</div>
+          <div class="btn-row-4">
+            <button type="button" id="btn-undo" title="撤销上一步操作 (⌘Z)">撤销</button>
+            <button type="button" id="btn-repick" title="在图上重点当前选中落点">重标</button>
+            <button type="button" id="btn-clear-one" title="清除当前选中落点">删选中</button>
+            <button type="button" id="btn-clear-all" title="清空全部 9 个落点">全清</button>
+          </div>
+          <div class="point-list" id="point-list"></div>
+          <div class="selected-nudge" id="selected-nudge" hidden>
+            <span>图 X</span>
+            <input type="number" id="num-pt-x" step="0.5" />
+            <span>图 Y</span>
+            <input type="number" id="num-pt-y" step="0.5" />
+          </div>
+          <p class="note-text" id="cal-safe-zone-readout">安全区外落点：0 个（x 72–1048 · y 383–702）</p>
+          <p class="note-text">座位顺序对应底部 agent 条和 ⌘1–⌘8；动画落点为 128×128 动画槽底边中点。选中落点后可用方向键微调 1 px（Shift + 方向键 10 px），按 H 临时隐藏编号。</p>
+        </div>
+
+        <!-- 3. Card Blackness -->
+        <div class="card-box">
+          <div class="sec-head">
+            <span class="sec-title">卡片加黑比例（cardBlackPercent）</span>
+            <span class="sec-meta" id="cal-black-readout">40%</span>
+          </div>
+          <div class="slider-row">
+            <input type="range" id="cal-range-black" min="0" max="100" step="1" value="40" />
+            <input type="number" id="cal-num-black" min="0" max="100" step="1" value="40" />
+          </div>
+          <div class="chip-row">
+            <button type="button" data-black-preset="0">0%</button>
+            <button type="button" data-black-preset="25">25%</button>
+            <button type="button" data-black-preset="40">40%</button>
+            <button type="button" data-black-preset="60">60%</button>
+            <button type="button" data-black-preset="80">80%</button>
+          </div>
+          <p class="note-text" id="constants-note"></p>
+        </div>
+      </aside>
+    </section>
+
+    <!-- ═══════════════ VIEW 2: PREVIEW (PLAN A) ═══════════════ -->
+    <section class="view-pane" id="view-preview" hidden>
+      <div class="canvas-column">
+        <div class="sub-toolbar">
+          <div class="seg-group" id="preset-buttons" role="group" aria-label="舞台预设尺寸"></div>
+
+          <span class="toolbar-sep"></span>
+
+          <form class="custom-size-form" id="custom-size-form">
+            <input type="number" id="custom-w" min="320" max="7680" step="1" value="1076" aria-label="自定义舞台宽" />
+            <span>×</span>
+            <input type="number" id="custom-h" min="320" max="4320" step="1" value="862" aria-label="自定义舞台高" />
+            <button type="submit" class="mini-btn">应用</button>
+          </form>
+
+          <span class="toolbar-sep"></span>
+
+          <button type="button" class="mini-btn" id="btn-preview-actual">实际大小 100%</button>
+          <button type="button" class="mini-btn active" id="btn-preview-guides">显示落点</button>
+          <span class="toolbar-spacer"></span>
+          <span class="mono-pill" id="preview-zoom-pill">视口缩放 100%</span>
+        </div>
+
+        <div class="preview-viewport" id="preview-viewport">
+          <div class="preview-paper" id="preview-paper">
+            <div class="preview-stage" id="preview-stage">
+              <div class="rt-scene-fit">
+                <div class="rt-scene" id="preview-rt-scene">
+                  <div class="room-map" id="preview-room-map">
+                    <img id="preview-room-img" alt="" hidden />
+                    <div class="cal-image-placeholder" id="preview-room-placeholder" hidden></div>
+                    <div class="preview-seat-ring" id="preview-seat-ring"></div>
+                    <div class="center-placeholder" id="preview-center-slot" hidden>
+                      <span>动画槽</span>
+                      <span>128×128</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="status-bar">
+          <span id="preview-footer-summary">摆法甲：卡片按产品规则缩放，底图与 9 个落点同层且保证四边铺满（+1 px 余边）。</span>
+          <span id="preview-footer-dims">1076 × 862</span>
+        </div>
+      </div>
+
+      <aside class="sidebar" aria-label="预览实时读数">
+        <div class="card-box">
+          <div class="sec-head">
+            <span class="sec-title">当前窗口读数</span>
+            <span class="sec-meta" id="metric-stage-size">1076×862</span>
+          </div>
+          <div class="metric-list" id="metric-list"></div>
+        </div>
+
+        <div class="card-box">
+          <div class="sec-head">
+            <span class="sec-title">卡片加黑比例</span>
+            <span class="sec-meta" id="prev-black-readout">40%</span>
+          </div>
+          <div class="slider-row">
+            <input type="range" id="prev-range-black" min="0" max="100" step="1" value="40" />
+            <input type="number" id="prev-num-black" min="0" max="100" step="1" value="40" />
+          </div>
+        </div>
+
+        <div class="card-box">
+          <div class="sec-head">
+            <span class="sec-title">全部预设档位对比</span>
+            <span class="sec-meta">点击行切换预览</span>
+          </div>
+          <table class="preset-table">
+            <thead>
+              <tr>
+                <th>窗口</th>
+                <th>完整</th>
+                <th>重叠</th>
+                <th>压槽</th>
+                <th>最小席距</th>
+                <th>图倍率</th>
+                <th>最先贴边</th>
+              </tr>
+            </thead>
+            <tbody id="preset-table-body"></tbody>
+          </table>
+          <p class="note-text">所有距离、余量单位均为舞台像素；产品拖拽落点判定半径为 95 px。此表仅报数，不做通过 / 不通过判定。</p>
+        </div>
+      </aside>
+    </section>
+  </div>
+
+  <script src="./layout.js"></script>
+  <script src="./rooms.js"></script>
+  <script>
+    (function () {
+      'use strict';
+      const L = window.RoomCalibratorLayout;
+
+      // Sync top-of-file card/centerpiece constants into CSS custom properties.
+      const rootStyle = document.documentElement.style;
+      rootStyle.setProperty('--card-w', L.CARD_WIDTH + 'px');
+      rootStyle.setProperty('--card-h', L.CARD_HEIGHT + 'px');
+      rootStyle.setProperty('--card-lift', L.CARD_LIFT + 'px');
+      rootStyle.setProperty('--center-size', L.CENTER_SLOT_SIZE + 'px');
+
+      const state = {
+        view: 'calibrate', // 'calibrate' | 'preview'
+        tool: 'image',     // 'image' | 'point'
+        showGuide: true,
+        guideManuallySet: false,
+        hidePinLabels: false,
+
+        // Room model
+        imageUrl: null,
+        imageIsBlob: false,
+        imageName: '',
+        activeRoomId: null,
+        dirtyBaseline: null,
+        width: 0,
+        height: 0,
+        unitsPerPixel: 1.6,
+        imageX: 0,         // Top-left of image in 1120x660 scene units
+        imageY: 0,
+        center: null,      // [u, v] or null
+        seats: Array(L.SEAT_COUNT).fill(null), // 8 x ([u, v] | null)
+        cardBlackPercent: 40,
+
+        // Selection & repick
+        selectedPoint: null, // { kind: 'seat', index: 0..7 } | { kind: 'center' } | null
+        repickActive: false,
+
+        // Calibrate viewport camera (independent from unitsPerPixel)
+        viewZoom: 0.6,
+        viewPanX: 0,
+        viewPanY: 0,
+        spaceDown: false,
+
+        // Preview settings
+        previewWidth: 1076,
+        previewHeight: 862,
+        previewActual: false,
+        previewGuides: true,
+
+        // Undo stack (snapshots of geometry + points)
+        undoStack: [],
+      };
+
+      // DOM refs
+      const $ = (id) => document.getElementById(id);
+      const roomSelect = $('room-select');
+      const tabCalibrate = $('tab-calibrate');
+      const tabPreview = $('tab-preview');
+      const viewCalibrate = $('view-calibrate');
+      const viewPreview = $('view-preview');
+
+      const inputImage = $('input-image');
+      const inputJson = $('input-json');
+      const statusMsg = $('status-msg');
+
+      const calViewport = $('cal-viewport');
+      const calWorld = $('cal-world');
+      const calImageLayer = $('cal-image-layer');
+      const guideLayer = $('guide-layer');
+      const calMarkersLayer = $('cal-markers-layer');
+      const calEmpty = $('cal-empty');
+      const calZoomLabel = $('cal-zoom-label');
+      const calToolHint = $('cal-tool-hint');
+      const calCursorReadout = $('cal-cursor-readout');
+
+      const btnToolImage = $('tool-image');
+      const btnToolPoint = $('tool-point');
+      const btnToggleGuide = $('btn-toggle-guide');
+      const btnTogglePinLabels = $('btn-toggle-pin-labels');
+      const safeZoneFrame = $('safe-zone-frame');
+      const safeZoneLabel = $('safe-zone-label');
+      const calSafeZoneReadout = $('cal-safe-zone-readout');
+
+      const imgDimMeta = $('img-dim-meta');
+      const sceneImgSizeMeta = $('scene-img-size-meta');
+      const rangeUpp = $('range-upp');
+      const numUpp = $('num-upp');
+      const numCenterSceneX = $('num-center-scene-x');
+      const numCenterSceneY = $('num-center-scene-y');
+
+      const pointsProgress = $('points-progress');
+      const nextStepBanner = $('next-step-banner');
+      const pointListEl = $('point-list');
+      const selectedNudge = $('selected-nudge');
+      const numPtX = $('num-pt-x');
+      const numPtY = $('num-pt-y');
+
+      const calRangeBlack = $('cal-range-black');
+      const calNumBlack = $('cal-num-black');
+      const calBlackReadout = $('cal-black-readout');
+      const prevRangeBlack = $('prev-range-black');
+      const prevNumBlack = $('prev-num-black');
+      const prevBlackReadout = $('prev-black-readout');
+
+      const presetButtons = $('preset-buttons');
+      const customW = $('custom-w');
+      const customH = $('custom-h');
+      const previewViewport = $('preview-viewport');
+      const previewPaper = $('preview-paper');
+      const previewStage = $('preview-stage');
+      const previewRtScene = $('preview-rt-scene');
+      const previewRoomMap = $('preview-room-map');
+      const previewRoomImg = $('preview-room-img');
+      const previewRoomPlaceholder = $('preview-room-placeholder');
+      const previewSeatRing = $('preview-seat-ring');
+      const previewCenterSlot = $('preview-center-slot');
+      const previewZoomPill = $('preview-zoom-pill');
+      const previewFooterDims = $('preview-footer-dims');
+      const metricStageSize = $('metric-stage-size');
+      const metricList = $('metric-list');
+      const presetTableBody = $('preset-table-body');
+
+      $('constants-note').textContent =
+        '占位卡尺寸 ' + L.CARD_WIDTH + '×' + L.CARD_HEIGHT +
+        '（抬高 ' + L.CARD_LIFT + '），动画槽 ' + L.CENTER_SLOT_SIZE + '×' + L.CENTER_SLOT_SIZE +
+        '；修改 layout.js 顶部常量即可同步调整。';
+
+      function hasRoomData() {
+        return state.width > 0 && state.height > 0;
+      }
+
+      function getCurrentCenterInScene() {
+        if (!hasRoomData()) return [L.SCENE_WIDTH / 2, 428];
+        return L.centerInSceneFromImageOrigin(
+          state.imageX,
+          state.imageY,
+          state.width,
+          state.height,
+          state.unitsPerPixel,
+          state.center,
+        );
+      }
+
+      function buildRoomObject() {
+        return {
+          width: state.width,
+          height: state.height,
+          unitsPerPixel: state.unitsPerPixel,
+          centerInScene: getCurrentCenterInScene(),
+          center: state.center ? [state.center[0], state.center[1]] : null,
+          seats: state.seats.map((s) => (s ? [s[0], s[1]] : null)),
+          cardBlackPercent: state.cardBlackPercent,
+        };
+      }
+
+      function setStatus(text) {
+        statusMsg.textContent = text;
+      }
+
+      function snapshotModel() {
+        return {
+          unitsPerPixel: state.unitsPerPixel,
+          imageX: state.imageX,
+          imageY: state.imageY,
+          center: state.center ? [state.center[0], state.center[1]] : null,
+          seats: state.seats.map((s) => (s ? [s[0], s[1]] : null)),
+          cardBlackPercent: state.cardBlackPercent,
+        };
+      }
+
+      function markClean() {
+        state.dirtyBaseline = JSON.stringify(snapshotModel());
+      }
+
+      function isDirty() {
+        return state.dirtyBaseline !== null && JSON.stringify(snapshotModel()) !== state.dirtyBaseline;
+      }
+
+      function pushUndo() {
+        state.undoStack.push(snapshotModel());
+        if (state.undoStack.length > 80) state.undoStack.shift();
+      }
+
+      function performUndo() {
+        if (!state.undoStack.length) {
+          setStatus('没有可撤销的操作');
+          return;
+        }
+        const prev = state.undoStack.pop();
+        state.unitsPerPixel = prev.unitsPerPixel;
+        state.imageX = prev.imageX;
+        state.imageY = prev.imageY;
+        state.center = prev.center;
+        state.seats = prev.seats;
+        state.cardBlackPercent = prev.cardBlackPercent;
+        state.repickActive = false;
+        renderAll();
+        setStatus('已撤销上一步');
+      }
+
+      function getNextPlacementTarget() {
+        for (let i = 0; i < L.SEAT_COUNT; i++) {
+          if (!state.seats[i]) return { kind: 'seat', index: i };
+        }
+        if (!state.center) return { kind: 'center' };
+        return null;
+      }
+
+      function countPlacedPoints() {
+        let count = state.center ? 1 : 0;
+        for (let i = 0; i < L.SEAT_COUNT; i++) {
+          if (state.seats[i]) count++;
+        }
+        return count;
+      }
+
+      function getPointUV(ref) {
+        if (!ref) return null;
+        if (ref.kind === 'center') return state.center;
+        return state.seats[ref.index] || null;
+      }
+
+      function setPointUV(ref, uv) {
+        const clamped = [L.clampUV(uv[0]), L.clampUV(uv[1])];
+        if (ref.kind === 'center') {
+          state.center = clamped;
+        } else {
+          state.seats[ref.index] = clamped;
+        }
+      }
+
+      function sceneToImagePx(sx, sy) {
+        return [
+          (sx - state.imageX) / state.unitsPerPixel,
+          (sy - state.imageY) / state.unitsPerPixel,
+        ];
+      }
+
+      function imageUVToScene(uv) {
+        return [
+          state.imageX + uv[0] * state.width * state.unitsPerPixel,
+          state.imageY + uv[1] * state.height * state.unitsPerPixel,
+        ];
+      }
+
+      function clientToScene(clientX, clientY) {
+        const rect = calViewport.getBoundingClientRect();
+        return [
+          (clientX - rect.left - state.viewPanX) / state.viewZoom,
+          (clientY - rect.top - state.viewPanY) / state.viewZoom,
+        ];
+      }
+
+      // Fit calibrate camera to the working 1120x660 scene + safe-zone box (not the far outer image bleed)
+      // so the room seats stay large and clear for point calibration.
+      function fitCalibrateCamera() {
+        const rect = calViewport.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+
+        const minX = -48;
+        const minY = -48;
+        const maxX = L.SCENE_WIDTH + 48;
+        const maxY = Math.max(L.SCENE_HEIGHT, L.SAFE_ZONE.maxY) + 48;
+
+        const contentW = Math.max(1, maxX - minX);
+        const contentH = Math.max(1, maxY - minY);
+        const zoom = L.clamp(Math.min((rect.width - 28) / contentW, (rect.height - 28) / contentH), 0.16, 1.5);
+        state.viewZoom = zoom;
+        state.viewPanX = rect.width / 2 - ((minX + maxX) / 2) * zoom;
+        state.viewPanY = rect.height / 2 - ((minY + maxY) / 2) * zoom;
+        renderCalibrateTransform();
+      }
+
+      function setViewZoom(nextZoom, pivotClientX, pivotClientY) {
+        const rect = calViewport.getBoundingClientRect();
+        const px = pivotClientX !== undefined ? pivotClientX - rect.left : rect.width / 2;
+        const py = pivotClientY !== undefined ? pivotClientY - rect.top : rect.height / 2;
+        const sx = (px - state.viewPanX) / state.viewZoom;
+        const sy = (py - state.viewPanY) / state.viewZoom;
+        state.viewZoom = L.clamp(nextZoom, 0.14, 5.0);
+        state.viewPanX = px - sx * state.viewZoom;
+        state.viewPanY = py - sy * state.viewZoom;
+        renderCalibrateTransform();
+      }
+
+      // Scale image unitsPerPixel around centerInScene (or scene center when animation drop point is unset).
+      function setUnitsPerPixel(nextUpp) {
+        const clamped = L.clamp(Number(nextUpp) || 1.6, 0.1, 10);
+        if (!hasRoomData()) {
+          state.unitsPerPixel = clamped;
+          return;
+        }
+        const pivotScene = state.center ? getCurrentCenterInScene() : [L.SCENE_WIDTH / 2, L.SCENE_HEIGHT / 2];
+        const [pivotImgX, pivotImgY] = sceneToImagePx(pivotScene[0], pivotScene[1]);
+        state.unitsPerPixel = clamped;
+        state.imageX = pivotScene[0] - pivotImgX * state.unitsPerPixel;
+        state.imageY = pivotScene[1] - pivotImgY * state.unitsPerPixel;
+      }
+
+      function resetImageToScene() {
+        if (!hasRoomData()) return;
+        // Aim for ~2675 scene units wide (gives 1.6 for 1672px wide artwork) while covering 1120x660 with headroom.
+        const defaultUpp = Math.max(2675.2 / state.width, (L.SCENE_WIDTH * 1.5) / state.width, (L.SCENE_HEIGHT * 1.5) / state.height);
+        state.unitsPerPixel = L.roundTo(defaultUpp, 4);
+        const sceneW = state.width * state.unitsPerPixel;
+        const sceneH = state.height * state.unitsPerPixel;
+        const centerUV = state.center || [0.5, 0.52];
+        const targetCenterInScene = [L.SCENE_WIDTH / 2, 428];
+        state.imageX = targetCenterInScene[0] - centerUV[0] * sceneW;
+        state.imageY = targetCenterInScene[1] - centerUV[1] * sceneH;
+      }
+
+      // Position safe-zone rectangle from layout.js SAFE_ZONE and build static reference silhouettes once.
+      function initGuideLayer() {
+        safeZoneFrame.style.left = L.SAFE_ZONE.minX + 'px';
+        safeZoneFrame.style.top = L.SAFE_ZONE.minY + 'px';
+        safeZoneFrame.style.width = (L.SAFE_ZONE.maxX - L.SAFE_ZONE.minX) + 'px';
+        safeZoneFrame.style.height = (L.SAFE_ZONE.maxY - L.SAFE_ZONE.minY) + 'px';
+        safeZoneLabel.textContent =
+          '落点安全区 x ' + L.SAFE_ZONE.minX + '–' + L.SAFE_ZONE.maxX +
+          ' · y ' + L.SAFE_ZONE.minY + '–' + L.SAFE_ZONE.maxY;
+
+        guideLayer.innerHTML = '';
+        L.GUIDE_SEAT_POINTS.forEach(([x, y], idx) => {
+          const el = document.createElement('div');
+          el.className = 'guide-card';
+          el.style.left = x + 'px';
+          el.style.top = y + 'px';
+          el.textContent = '参考 #' + (idx + 1);
+          guideLayer.appendChild(el);
+        });
+        const center = document.createElement('div');
+        center.className = 'guide-center';
+        center.textContent = '参考动画槽 128×128';
+        guideLayer.appendChild(center);
+      }
+
+      function renderCalibrateTransform() {
+        calWorld.style.transform =
+          'translate(' + state.viewPanX.toFixed(2) + 'px,' + state.viewPanY.toFixed(2) + 'px) scale(' + state.viewZoom.toFixed(4) + ')';
+        calZoomLabel.textContent = Math.round(state.viewZoom * 100) + '%';
+      }
+
+      function renderCalibrateCanvas() {
+        rootStyle.setProperty('--card-black', (state.cardBlackPercent / 100).toFixed(2));
+        calEmpty.hidden = hasRoomData();
+
+        calViewport.classList.toggle('tool-image', state.tool === 'image');
+        calViewport.classList.toggle('tool-point', state.tool === 'point');
+        calViewport.classList.toggle('hide-pin-labels', state.hidePinLabels);
+        btnToolImage.classList.toggle('active', state.tool === 'image');
+        btnToolPoint.classList.toggle('active', state.tool === 'point');
+        btnTogglePinLabels.classList.toggle('active', state.hidePinLabels);
+        btnTogglePinLabels.textContent = state.hidePinLabels ? '显示编号' : '隐藏编号';
+        calToolHint.textContent =
+          state.tool === 'image'
+            ? '左键拖图 · 滚轮缩图 · 空格拖视口'
+            : '左键落点 · 拖圆点微调 · H 隐藏编号 · 滚轮缩视口';
+
+        guideLayer.hidden = !state.showGuide;
+        btnToggleGuide.classList.toggle('active', state.showGuide);
+
+        if (hasRoomData()) {
+          calImageLayer.hidden = false;
+          calImageLayer.style.left = state.imageX.toFixed(2) + 'px';
+          calImageLayer.style.top = state.imageY.toFixed(2) + 'px';
+          calImageLayer.style.width = (state.width * state.unitsPerPixel).toFixed(2) + 'px';
+          calImageLayer.style.height = (state.height * state.unitsPerPixel).toFixed(2) + 'px';
+
+          if (state.imageUrl) {
+            let img = calImageLayer.querySelector('img');
+            if (!img) {
+              calImageLayer.innerHTML = '';
+              img = document.createElement('img');
+              img.alt = '房间底图';
+              calImageLayer.appendChild(img);
+            }
+            if (img.getAttribute('src') !== state.imageUrl) img.src = state.imageUrl;
+          } else {
+            if (!calImageLayer.querySelector('.cal-image-placeholder')) {
+              calImageLayer.innerHTML =
+                '<div class="cal-image-placeholder">已导入数据（' + state.width + ' × ' + state.height + ' px）· 请载入对应房间图</div>';
+            }
+          }
+        } else {
+          calImageLayer.hidden = true;
+        }
+
+        // Render placed animation slot + 8 seat cards + pins
+        calMarkersLayer.innerHTML = '';
+        if (hasRoomData()) {
+          if (state.center) {
+            const [cx, cy] = imageUVToScene(state.center);
+            const isSel = state.selectedPoint && state.selectedPoint.kind === 'center';
+            const cbox = document.createElement('div');
+            cbox.className = 'center-placeholder' + (isSel ? ' selected' : '');
+            cbox.style.left = cx.toFixed(2) + 'px';
+            cbox.style.top = cy.toFixed(2) + 'px';
+            cbox.innerHTML = '<span>动画槽</span><span>' + L.CENTER_SLOT_SIZE + '×' + L.CENTER_SLOT_SIZE + '</span>';
+            calMarkersLayer.appendChild(cbox);
+
+            const cpin = document.createElement('div');
+            cpin.className = 'point-pin center-pin' + (isSel ? ' selected' : '');
+            cpin.style.left = cx.toFixed(2) + 'px';
+            cpin.style.top = cy.toFixed(2) + 'px';
+            cpin.textContent = '动';
+            cpin.dataset.pointKind = 'center';
+            cpin.title = '动画落点（拖动微调）';
+            calMarkersLayer.appendChild(cpin);
+          }
+
+          const safeOutSet = new Set(L.computeSafeZoneOutOfBounds(buildRoomObject()).map((item) => item.index));
+
+          for (let i = 0; i < L.SEAT_COUNT; i++) {
+            const uv = state.seats[i];
+            if (!uv) continue;
+            const [sx, sy] = imageUVToScene(uv);
+            const isSel = state.selectedPoint && state.selectedPoint.kind === 'seat' && state.selectedPoint.index === i;
+
+            const card = document.createElement('div');
+            card.className =
+              'seat-placeholder' +
+              (isSel ? ' selected' : '') +
+              (safeOutSet.has(i) ? ' clipped' : '');
+            card.style.left = sx.toFixed(2) + 'px';
+            card.style.top = sy.toFixed(2) + 'px';
+            card.innerHTML =
+              '<div class="seat-card-top">' +
+                '<span class="seat-card-badge">#' + (i + 1) + '</span>' +
+                '<span class="seat-card-key">⌘' + (i + 1) + '</span>' +
+              '</div>' +
+              '<div class="seat-card-sample">Seat ' + (i + 1) + '</div>' +
+              '<div class="seat-card-stem"></div>';
+            calMarkersLayer.appendChild(card);
+
+            const pin = document.createElement('div');
+            pin.className = 'point-pin' + (isSel ? ' selected' : '');
+            pin.style.left = sx.toFixed(2) + 'px';
+            pin.style.top = sy.toFixed(2) + 'px';
+            pin.textContent = String(i + 1);
+            pin.dataset.pointKind = 'seat';
+            pin.dataset.pointIndex = String(i);
+            pin.title = '座位 #' + (i + 1) + '（拖动微调）';
+            calMarkersLayer.appendChild(pin);
+          }
+        }
+
+        renderCalibrateTransform();
+      }
+
+      function renderInspector() {
+        const hasRoom = hasRoomData();
+        imgDimMeta.textContent = hasRoom
+          ? (state.imageName ? state.imageName + ' · ' : '') + state.width + '×' + state.height + ' px'
+          : '未载入';
+
+        const centerInScene = getCurrentCenterInScene();
+        if (document.activeElement !== rangeUpp) rangeUpp.value = String(L.clamp(state.unitsPerPixel, 0.3, 4.0));
+        if (document.activeElement !== numUpp) numUpp.value = String(L.roundTo(state.unitsPerPixel, 4));
+        if (document.activeElement !== numCenterSceneX) numCenterSceneX.value = String(L.roundTo(centerInScene[0], 2));
+        if (document.activeElement !== numCenterSceneY) numCenterSceneY.value = String(L.roundTo(centerInScene[1], 2));
+
+        sceneImgSizeMeta.textContent = hasRoom
+          ? '场景内图尺寸：' + Math.round(state.width * state.unitsPerPixel) + ' × ' + Math.round(state.height * state.unitsPerPixel) +
+            ' 单位（左上 ' + state.imageX.toFixed(1) + ', ' + state.imageY.toFixed(1) + '）'
+          : '场景内图尺寸：—';
+
+        const placed = countPlacedPoints();
+        pointsProgress.textContent = placed + ' / 9';
+
+        const nextTarget = getNextPlacementTarget();
+        if (!hasRoom) {
+          nextStepBanner.textContent = '先载入房间图，拖动缩放对齐卡片尺寸，再切到「标点」点 8 个座位和 1 个动画落点。';
+        } else if (state.repickActive && state.selectedPoint) {
+          const lbl = state.selectedPoint.kind === 'center' ? '动画落点' : '座位 #' + (state.selectedPoint.index + 1);
+          nextStepBanner.textContent = '重标模式：点击图上新位置以重设「' + lbl + '」。';
+        } else if (nextTarget) {
+          nextStepBanner.textContent = nextTarget.kind === 'seat'
+            ? '下一步点击：座位 #' + (nextTarget.index + 1) + '（⌘' + (nextTarget.index + 1) + '）'
+            : '下一步点击：动画落点（128×128 底边中点）';
+        } else {
+          nextStepBanner.textContent = '9 个落点已标齐。可拖动圆点微调，或切到「预览（摆法甲）」查看各窗口读数。';
+        }
+
+        $('btn-undo').disabled = state.undoStack.length === 0;
+        $('btn-repick').disabled = !hasRoom || !state.selectedPoint;
+        $('btn-repick').classList.toggle('active', state.repickActive);
+        $('btn-clear-one').disabled = !state.selectedPoint || !getPointUV(state.selectedPoint);
+        $('btn-clear-all').disabled = placed === 0;
+
+        // 9-row point list
+        pointListEl.innerHTML = '';
+        const rows = [];
+        for (let i = 0; i < L.SEAT_COUNT; i++) {
+          rows.push({ kind: 'seat', index: i, tag: '座 #' + (i + 1), uv: state.seats[i] });
+        }
+        rows.push({ kind: 'center', index: -1, tag: '动画落点', uv: state.center });
+
+        rows.forEach((row) => {
+          const isSel = state.selectedPoint &&
+            state.selectedPoint.kind === row.kind &&
+            (row.kind === 'center' || state.selectedPoint.index === row.index);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'point-row' + (row.kind === 'center' ? ' center-row' : '') + (isSel ? ' selected' : '');
+          if (row.uv && hasRoom) {
+            const pxX = row.uv[0] * state.width;
+            const pxY = row.uv[1] * state.height;
+            btn.innerHTML =
+              '<span class="point-tag">' + row.tag + '</span>' +
+              '<span class="point-coords">' + pxX.toFixed(1) + ', ' + pxY.toFixed(1) + ' px</span>' +
+              '<span class="point-uv">' + row.uv[0].toFixed(4) + ', ' + row.uv[1].toFixed(4) + '</span>';
+          } else {
+            btn.innerHTML =
+              '<span class="point-tag">' + row.tag + '</span>' +
+              '<span class="point-coords unset">未标定</span>' +
+              '<span class="point-uv">—</span>';
+          }
+          btn.addEventListener('click', () => {
+            state.selectedPoint = row.kind === 'center' ? { kind: 'center' } : { kind: 'seat', index: row.index };
+            state.repickActive = !row.uv;
+            if (state.tool !== 'point') state.tool = 'point';
+            renderAll();
+          });
+          pointListEl.appendChild(btn);
+        });
+
+        // Selected point exact pixel editor
+        const selUV = getPointUV(state.selectedPoint);
+        if (hasRoom && state.selectedPoint && selUV) {
+          selectedNudge.hidden = false;
+          if (document.activeElement !== numPtX) numPtX.value = String(L.roundTo(selUV[0] * state.width, 1));
+          if (document.activeElement !== numPtY) numPtY.value = String(L.roundTo(selUV[1] * state.height, 1));
+        } else {
+          selectedNudge.hidden = true;
+        }
+
+        // Safe-zone out-of-bounds readout in calibrate sidebar
+        if (hasRoom) {
+          const safeOut = L.computeSafeZoneOutOfBounds(buildRoomObject());
+          calSafeZoneReadout.textContent = safeOut.length === 0
+            ? '安全区外落点：0 个（x ' + L.SAFE_ZONE.minX + '–' + L.SAFE_ZONE.maxX + ' · y ' + L.SAFE_ZONE.minY + '–' + L.SAFE_ZONE.maxY + '）'
+            : '安全区外落点：' + safeOut.length + ' 个（' +
+              safeOut.map((o) => '#' + (o.index + 1) + ' ' + o.sides.join('/')).join('，') + '）';
+        } else {
+          calSafeZoneReadout.textContent =
+            '安全区外落点：—（x ' + L.SAFE_ZONE.minX + '–' + L.SAFE_ZONE.maxX + ' · y ' + L.SAFE_ZONE.minY + '–' + L.SAFE_ZONE.maxY + '）';
+        }
+
+        // Sync card blackness controls across both views
+        const blackStr = String(state.cardBlackPercent);
+        calRangeBlack.value = blackStr;
+        if (document.activeElement !== calNumBlack) calNumBlack.value = blackStr;
+        calBlackReadout.textContent = blackStr + '%';
+        prevRangeBlack.value = blackStr;
+        if (document.activeElement !== prevNumBlack) prevNumBlack.value = blackStr;
+        prevBlackReadout.textContent = blackStr + '%';
+      }
+
+      // ═══════════════ PREVIEW RENDERING (PLAN A) ═══════════════
+      function initPresetButtons() {
+        presetButtons.innerHTML = '';
+        L.PRESET_VIEWPORTS.forEach((vp) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.dataset.preset = vp.label;
+          btn.textContent = vp.label;
+          btn.title = vp.note;
+          btn.addEventListener('click', () => {
+            state.previewWidth = vp.width;
+            state.previewHeight = vp.height;
+            customW.value = String(vp.width);
+            customH.value = String(vp.height);
+            renderPreview();
+          });
+          presetButtons.appendChild(btn);
+        });
+      }
+
+      function renderPreview() {
+        rootStyle.setProperty('--card-black', (state.cardBlackPercent / 100).toFixed(2));
+        const w = state.previewWidth;
+        const h = state.previewHeight;
+
+        presetButtons.querySelectorAll('button').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.preset === w + '×' + h);
+        });
+        $('btn-preview-actual').classList.toggle('active', state.previewActual);
+        $('btn-preview-guides').classList.toggle('active', state.previewGuides);
+        previewStage.classList.toggle('hide-guides', !state.previewGuides);
+
+        metricStageSize.textContent = w + '×' + h;
+        previewFooterDims.textContent = w + ' × ' + h + ' px';
+
+        if (!hasRoomData()) {
+          previewPaper.style.width = '420px';
+          previewPaper.style.height = '260px';
+          previewStage.style.width = '420px';
+          previewStage.style.height = '260px';
+          previewStage.style.setProperty('--preview-zoom', '1');
+          previewRoomImg.hidden = true;
+          previewRoomPlaceholder.hidden = false;
+          previewRoomPlaceholder.textContent = '请先在「标定」页载入房间图或导入 JSON';
+          previewRoomMap.style.left = '0';
+          previewRoomMap.style.top = '0';
+          previewRoomMap.style.width = '100%';
+          previewRoomMap.style.height = '100%';
+          previewRtScene.style.setProperty('--rt-scale', '1');
+          previewSeatRing.innerHTML = '';
+          previewCenterSlot.hidden = true;
+          metricList.innerHTML = '<p class="note-text">尚未载入房间图或数据。</p>';
+          presetTableBody.innerHTML = '';
+          return;
+        }
+
+        const room = buildRoomObject();
+        const layout = L.computePlanALayout(room, w, h);
+
+        // Scale preview paper to fit viewport unless 100% actual size is active
+        const vpRect = previewViewport.getBoundingClientRect();
+        const availW = Math.max(200, vpRect.width - 36);
+        const availH = Math.max(200, vpRect.height - 36);
+        const zoom = state.previewActual ? 1 : Math.min(availW / w, availH / h, 1);
+
+        previewPaper.style.width = (w * zoom).toFixed(2) + 'px';
+        previewPaper.style.height = (h * zoom).toFixed(2) + 'px';
+        previewStage.style.width = w + 'px';
+        previewStage.style.height = h + 'px';
+        previewStage.style.setProperty('--preview-zoom', zoom.toFixed(6));
+        previewZoomPill.textContent = '视口缩放 ' + Math.round(zoom * 100) + '%';
+
+        // Exact Plan A transform inside .rt-scene
+        previewRtScene.style.setProperty('--rt-scale', String(layout.scale));
+        previewRoomMap.style.left = layout.map.left.toFixed(4) + 'px';
+        previewRoomMap.style.top = layout.map.top.toFixed(4) + 'px';
+        previewRoomMap.style.width = layout.map.width.toFixed(4) + 'px';
+        previewRoomMap.style.height = layout.map.height.toFixed(4) + 'px';
+
+        if (state.imageUrl) {
+          if (previewRoomImg.getAttribute('src') !== state.imageUrl) previewRoomImg.src = state.imageUrl;
+          previewRoomImg.hidden = false;
+          previewRoomPlaceholder.hidden = true;
+        } else {
+          previewRoomImg.hidden = true;
+          previewRoomPlaceholder.hidden = false;
+          previewRoomPlaceholder.textContent = '未载入底图（' + state.width + ' × ' + state.height + '）';
+        }
+
+        // Card-on-card overlap highlight only (card/animation overlap is informational)
+        const overlappedSet = new Set();
+        layout.overlaps.forEach((o) => {
+          overlappedSet.add(o.a);
+          overlappedSet.add(o.b);
+        });
+
+        // Render 8 seat cards inside .room-map, depth-sorted against animation slot by drop-point Y
+        const centerUV = room.center || [0.5, 0.5];
+        previewSeatRing.innerHTML = '';
+        for (let i = 0; i < L.SEAT_COUNT; i++) {
+          const uv = room.seats[i];
+          if (!uv) continue;
+          const margin = layout.cardMargins[i];
+          const cardZ = uv[1] > centerUV[1] ? '3' : '1';
+          const card = document.createElement('div');
+          card.className =
+            'seat-placeholder' +
+            (margin !== null && margin < 0 ? ' clipped' : '') +
+            (overlappedSet.has(i) ? ' overlapped' : '');
+          card.style.left = (uv[0] * 100).toFixed(6) + '%';
+          card.style.top = (uv[1] * 100).toFixed(6) + '%';
+          card.style.zIndex = cardZ;
+          card.innerHTML =
+            '<div class="seat-card-top">' +
+              '<span class="seat-card-badge">#' + (i + 1) + '</span>' +
+              '<span class="seat-card-key">⌘' + (i + 1) + '</span>' +
+            '</div>' +
+            '<div class="seat-card-sample">Seat ' + (i + 1) + '</div>' +
+            '<div class="seat-card-stem"></div>';
+          previewSeatRing.appendChild(card);
+
+          const dot = document.createElement('div');
+          dot.className = 'preview-seat-dot';
+          dot.style.left = (uv[0] * 100).toFixed(6) + '%';
+          dot.style.top = (uv[1] * 100).toFixed(6) + '%';
+          dot.style.zIndex = cardZ;
+          previewSeatRing.appendChild(dot);
+        }
+
+        // Animation slot 128x128 placeholder (follows artScale / scale inside .rt-scene)
+        previewCenterSlot.hidden = false;
+        previewCenterSlot.classList.toggle('overlap-hint', layout.centerOverlaps.length > 0);
+        previewCenterSlot.style.left = (centerUV[0] * 100).toFixed(6) + '%';
+        previewCenterSlot.style.top = (centerUV[1] * 100).toFixed(6) + '%';
+        previewCenterSlot.style.zIndex = '2';
+        previewCenterSlot.style.setProperty('--effect-size', (layout.artScale / layout.scale).toFixed(6));
+
+        // Render live factual telemetry for current viewport (no pass/fail labels)
+        const overlapText = layout.overlaps.length === 0
+          ? '0 对'
+          : layout.overlaps.length + ' 对（' + layout.overlaps.map((o) => '#' + (o.a + 1) + '/#' + (o.b + 1)).join(', ') + '）';
+        const centerOverlapText = layout.centerOverlaps.length === 0
+          ? '0 张'
+          : layout.centerOverlaps.length + ' 张（' + layout.centerOverlaps.map((o) => '#' + (o.index + 1)).join(', ') + '）';
+        const safeOutText = layout.safeZoneOut.length === 0
+          ? '0 个'
+          : layout.safeZoneOut.length + ' 个（' + layout.safeZoneOut.map((o) => '#' + (o.index + 1) + ' ' + o.sides.join('/')).join('，') + '）';
+        const distText = layout.minSeatDistance === null
+          ? '—'
+          : layout.minSeatDistance.toFixed(1) + ' px';
+        const distSub = layout.minSeatPair
+          ? '#' + (layout.minSeatPair[0] + 1) + '–#' + (layout.minSeatPair[1] + 1) + ' · 拖拽落点半径 ' + L.DRAG_DROP_RADIUS + ' px'
+          : '拖拽落点半径 ' + L.DRAG_DROP_RADIUS + ' px';
+        const edgeText = L.formatEdgeList(layout.tightestEdges) + ' · ' + layout.minEdgeMargin.toFixed(1) + ' px';
+        const cardMarginSub = layout.minCardMargin === null
+          ? '尚未标定座位'
+          : '卡片距舞台边最小 ' + layout.minCardMargin.toFixed(1) + ' px';
+
+        metricList.innerHTML =
+          '<div class="metric-item">' +
+            '<span class="metric-label">卡片完整在房间区内</span>' +
+            '<span class="metric-value">' + layout.intactCardCount + ' / ' + layout.placedCardCount +
+              (layout.placedCardCount < L.SEAT_COUNT ? '（共 8 席）' : '') +
+              '<span class="metric-sub">' + cardMarginSub + '</span>' +
+            '</span>' +
+          '</div>' +
+          '<div class="metric-item">' +
+            '<span class="metric-label">落点出安全区</span>' +
+            '<span class="metric-value">' + safeOutText +
+              '<span class="metric-sub">场景 x ' + L.SAFE_ZONE.minX + '–' + L.SAFE_ZONE.maxX +
+              ' · y ' + L.SAFE_ZONE.minY + '–' + L.SAFE_ZONE.maxY + '</span>' +
+            '</span>' +
+          '</div>' +
+          '<div class="metric-item">' +
+            '<span class="metric-label">两张卡重叠</span>' +
+            '<span class="metric-value">' + overlapText + '</span>' +
+          '</div>' +
+          '<div class="metric-item">' +
+            '<span class="metric-label">卡压住动画槽</span>' +
+            '<span class="metric-value">' + centerOverlapText +
+              '<span class="metric-sub">动画槽 ' + L.CENTER_SLOT_SIZE + '×' + L.CENTER_SLOT_SIZE +
+              '（当前 ' + layout.centerSize.toFixed(1) + '×' + layout.centerSize.toFixed(1) + ' px）</span>' +
+            '</span>' +
+          '</div>' +
+          '<div class="metric-item">' +
+            '<span class="metric-label">相邻座位中心最小距离</span>' +
+            '<span class="metric-value">' + distText + '<span class="metric-sub">' + distSub + '</span></span>' +
+          '</div>' +
+          '<div class="metric-item">' +
+            '<span class="metric-label">底图放大倍率</span>' +
+            '<span class="metric-value">' + layout.k.toFixed(4) + '×' +
+              '<span class="metric-sub">卡片 ' + layout.cardScale.toFixed(3) + '×（' +
+              layout.cardWidth.toFixed(1) + '×' + layout.cardHeight.toFixed(1) + ' px）· ' +
+              (layout.boosted ? '已为铺满放大' : '按基准比例') + '</span>' +
+            '</span>' +
+          '</div>' +
+          '<div class="metric-item">' +
+            '<span class="metric-label">最先贴到窗口的边 / 余量</span>' +
+            '<span class="metric-value">' + edgeText +
+              '<span class="metric-sub">左 ' + layout.edges.left.toFixed(1) +
+              ' · 右 ' + layout.edges.right.toFixed(1) +
+              ' · 上 ' + layout.edges.top.toFixed(1) +
+              ' · 下 ' + layout.edges.bottom.toFixed(1) + ' px</span>' +
+            '</span>' +
+          '</div>';
+
+        // Build all-preset summary table (plus custom row if non-preset)
+        const tableList = L.PRESET_VIEWPORTS.slice();
+        if (!tableList.some((vp) => vp.width === w && vp.height === h)) {
+          tableList.push({ label: w + '×' + h + ' *', width: w, height: h, note: '自定义' });
+        }
+        presetTableBody.innerHTML = '';
+        tableList.forEach((vp) => {
+          const m = L.computePlanALayout(room, vp.width, vp.height);
+          const tr = document.createElement('tr');
+          if (vp.width === w && vp.height === h) tr.className = 'active';
+          tr.innerHTML =
+            '<td>' + vp.label + '</td>' +
+            '<td>' + m.intactCardCount + '/' + m.placedCardCount + '</td>' +
+            '<td>' + m.overlaps.length + '</td>' +
+            '<td>' + m.centerOverlaps.length + '</td>' +
+            '<td>' + (m.minSeatDistance === null ? '—' : m.minSeatDistance.toFixed(1) + 'px') + '</td>' +
+            '<td>' + m.k.toFixed(3) + '×</td>' +
+            '<td>' + L.formatEdgeList(m.tightestEdges) + ' ' + m.minEdgeMargin.toFixed(1) + '</td>';
+          tr.addEventListener('click', () => {
+            state.previewWidth = vp.width;
+            state.previewHeight = vp.height;
+            customW.value = String(vp.width);
+            customH.value = String(vp.height);
+            renderPreview();
+          });
+          presetTableBody.appendChild(tr);
+        });
+
+        $('preview-footer-summary').textContent = layout.centerFallback
+          ? '提示：尚未标定动画落点，当前暂按底图中心 (0.5, 0.5) 估算摆法甲。'
+          : '摆法甲：卡片按产品规则缩放，底图与 9 个落点同层且保证四边铺满（+1 px 余边）。';
+      }
+
+      function renderAll() {
+        tabCalibrate.classList.toggle('active', state.view === 'calibrate');
+        tabCalibrate.setAttribute('aria-selected', String(state.view === 'calibrate'));
+        tabPreview.classList.toggle('active', state.view === 'preview');
+        tabPreview.setAttribute('aria-selected', String(state.view === 'preview'));
+        viewCalibrate.hidden = state.view !== 'calibrate';
+        viewPreview.hidden = state.view !== 'preview';
+
+        renderCalibrateCanvas();
+        renderInspector();
+        if (state.view === 'preview') renderPreview();
+      }
+
+      // ═══════════════ FILE LOADING & JSON IMPORT / EXPORT ═══════════════
+      let imageLoadSeq = 0;
+
+      function loadImageSource(src, displayName, options) {
+        const opts = options || {};
+        const isBlobUrl = Boolean(opts.isBlobUrl);
+        const seq = ++imageLoadSeq;
+        const probe = new Image();
+        probe.onload = () => {
+          if (seq !== imageLoadSeq) {
+            if (isBlobUrl) URL.revokeObjectURL(src);
+            return;
+          }
+          const prevUrl = state.imageUrl;
+          const prevWasBlob = state.imageIsBlob;
+          const hadData = hasRoomData();
+          const prevW = state.width;
+          const prevH = state.height;
+
+          state.imageUrl = src;
+          state.imageIsBlob = isBlobUrl;
+          state.imageName = displayName;
+          if (isBlobUrl) {
+            state.activeRoomId = null;
+            roomSelect.value = '';
+          }
+          state.width = probe.naturalWidth;
+          state.height = probe.naturalHeight;
+          if (prevUrl && prevWasBlob) URL.revokeObjectURL(prevUrl);
+
+          if (!hadData) {
+            resetImageToScene();
+            setStatus('已载入底图 ' + displayName + '（' + state.width + '×' + state.height + ' px）');
+          } else if (prevW !== state.width || prevH !== state.height) {
+            // Preserve normalized points and centerInScene; recompute origin for actual pixel size.
+            const centerInScene = L.centerInSceneFromImageOrigin(state.imageX, state.imageY, prevW, prevH, state.unitsPerPixel, state.center);
+            const [nx, ny] = L.imageOriginFromCenterInScene({
+              width: state.width,
+              height: state.height,
+              unitsPerPixel: state.unitsPerPixel,
+              centerInScene,
+              center: state.center,
+            });
+            state.imageX = nx;
+            state.imageY = ny;
+            setStatus(
+              '已载入底图 ' + displayName + '（实际 ' + state.width + '×' + state.height +
+              ' 与已导入数据的 ' + prevW + '×' + prevH + ' 不同，已保留归一化落点并更新宽高）',
+            );
+          } else {
+            setStatus('已载入匹配底图 ' + displayName + '（' + state.width + '×' + state.height + ' px）');
+          }
+
+          renderAll();
+          fitCalibrateCamera();
+          if (typeof opts.onLoaded === 'function') opts.onLoaded();
+        };
+        probe.onerror = () => {
+          if (isBlobUrl) URL.revokeObjectURL(src);
+          if (seq !== imageLoadSeq) return;
+          setStatus('无法读取图片文件：' + displayName);
+          if (typeof opts.onError === 'function') opts.onError();
+        };
+        probe.src = src;
+      }
+
+      function loadImageFile(file) {
+        const url = URL.createObjectURL(file);
+        loadImageSource(url, file.name, { isBlobUrl: true });
+      }
+
+      function importJsonText(text, sourceName, options) {
+        const opts = options || {};
+        let parsed;
+        try {
+          parsed = L.parseRoomJson(text);
+        } catch (err) {
+          setStatus(err.message || String(err));
+          return;
+        }
+        if (opts.recordUndo !== false) pushUndo();
+
+        let dimNote = '';
+        if (state.imageUrl && (state.width !== parsed.width || state.height !== parsed.height)) {
+          dimNote = '（当前图实际尺寸 ' + state.width + '×' + state.height + ' 与 JSON 的 ' + parsed.width + '×' + parsed.height + ' 不同，保留当前图尺寸）';
+          parsed.width = state.width;
+          parsed.height = state.height;
+        } else {
+          state.width = parsed.width;
+          state.height = parsed.height;
+        }
+
+        state.unitsPerPixel = parsed.unitsPerPixel;
+        state.center = parsed.center;
+        state.seats = parsed.seats;
+        state.cardBlackPercent = parsed.cardBlackPercent;
+        const [ox, oy] = L.imageOriginFromCenterInScene(parsed);
+        state.imageX = ox;
+        state.imageY = oy;
+        state.selectedPoint = null;
+        state.repickActive = false;
+        if (!state.guideManuallySet) state.showGuide = false;
+
+        renderAll();
+        fitCalibrateCamera();
+        setStatus('已导入 ' + (sourceName || 'JSON') + '：9 个落点、比例 ' + parsed.unitsPerPixel + '、加黑 ' + parsed.cardBlackPercent + '%' + dimNote);
+      }
+
+      function importJsonFile(file) {
+        const reader = new FileReader();
+        reader.onload = () => importJsonText(String(reader.result || ''), file.name);
+        reader.onerror = () => setStatus('读取 JSON 文件失败：' + file.name);
+        reader.readAsText(file, 'utf-8');
+      }
+
+      function exportJsonFile() {
+        let obj;
+        try {
+          obj = L.buildExportObject(buildRoomObject());
+        } catch (err) {
+          setStatus(err.message || String(err));
+          return;
+        }
+        const json = JSON.stringify(obj, null, 2) + '\n';
+        const baseName = state.activeRoomId
+          ? state.activeRoomId
+          : (state.imageName
+              ? state.imageName.replace(/\.[^.]+$/, '')
+              : 'room-layout');
+        const filename = baseName + '.json';
+        const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        markClean();
+        setStatus('已导出 ' + filename);
+      }
+
+      function copyJsonText() {
+        let obj;
+        try {
+          obj = L.buildExportObject(buildRoomObject());
+        } catch (err) {
+          setStatus(err.message || String(err));
+          return;
+        }
+        const json = JSON.stringify(obj, null, 2);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(json).then(
+            () => {
+              markClean();
+              setStatus('JSON 已复制到剪贴板');
+            },
+            () => fallbackCopy(json),
+          );
+        } else {
+          fallbackCopy(json);
+        }
+      }
+
+      function fallbackCopy(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          markClean();
+          setStatus('JSON 已复制到剪贴板');
+        } catch {
+          setStatus('复制失败，请使用「导出 JSON」保存文件');
+        }
+        ta.remove();
+      }
+
+      // ═══════════════ OPTIONAL ROOMS MANIFEST (rooms.js) ═══════════════
+      const manifestRooms = Array.isArray(window.ROOM_CALIBRATOR_ROOMS)
+        ? window.ROOM_CALIBRATOR_ROOMS.filter(
+            (r) => r && typeof r === 'object' && typeof r.id === 'string' && r.id && typeof r.image === 'string' && r.image,
+          )
+        : [];
+
+      function findManifestRoomByHash() {
+        const raw = window.location.hash.replace(/^#/, '').trim();
+        if (!raw) return null;
+        let id = raw;
+        try { id = decodeURIComponent(raw); } catch {}
+        return manifestRooms.find((r) => r.id === id) || null;
+      }
+
+      function loadManifestRoom(entry) {
+        if (state.imageUrl && state.imageIsBlob) URL.revokeObjectURL(state.imageUrl);
+        state.imageUrl = null;
+        state.imageIsBlob = false;
+        state.imageName = '';
+        state.activeRoomId = entry.id;
+        state.dirtyBaseline = null;
+        state.width = 0;
+        state.height = 0;
+        state.unitsPerPixel = 1.6;
+        state.imageX = 0;
+        state.imageY = 0;
+        state.center = null;
+        state.seats = Array(L.SEAT_COUNT).fill(null);
+        state.cardBlackPercent = 40;
+        state.selectedPoint = null;
+        state.repickActive = false;
+        state.guideManuallySet = false;
+        state.showGuide = true;
+        state.undoStack = [];
+        roomSelect.value = entry.id;
+        try {
+          history.replaceState(null, '', '#' + encodeURIComponent(entry.id));
+        } catch {}
+
+        const displayName = entry.image.split('/').pop() || (entry.id + '.webp');
+        const label = entry.name || entry.id;
+        const applyDataAndClean = () => {
+          if (entry.data !== null && entry.data !== undefined) {
+            importJsonText(JSON.stringify(entry.data), label, { recordUndo: false });
+          }
+          markClean();
+        };
+        loadImageSource(entry.image, displayName, {
+          isBlobUrl: false,
+          onLoaded: applyDataAndClean,
+          onError: applyDataAndClean,
+        });
+      }
+
+      function initManifestSelector() {
+        if (manifestRooms.length === 0) {
+          roomSelect.hidden = true;
+          return;
+        }
+        roomSelect.innerHTML = '';
+        manifestRooms.forEach((r) => {
+          const opt = document.createElement('option');
+          opt.value = r.id;
+          opt.textContent = r.name || r.id;
+          roomSelect.appendChild(opt);
+        });
+        roomSelect.hidden = false;
+
+        roomSelect.addEventListener('change', () => {
+          const target = manifestRooms.find((r) => r.id === roomSelect.value);
+          if (!target || target.id === state.activeRoomId) return;
+          if (isDirty() && !window.confirm('当前房间有未导出的改动，切换后会丢失，确定切换吗？')) {
+            roomSelect.value = state.activeRoomId || '';
+            return;
+          }
+          loadManifestRoom(target);
+        });
+
+        window.addEventListener('hashchange', () => {
+          const target = findManifestRoomByHash();
+          if (!target || target.id === state.activeRoomId) return;
+          if (isDirty() && !window.confirm('当前房间有未导出的改动，切换后会丢失，确定切换吗？')) {
+            try {
+              if (state.activeRoomId) history.replaceState(null, '', '#' + encodeURIComponent(state.activeRoomId));
+            } catch {}
+            return;
+          }
+          loadManifestRoom(target);
+        });
+
+        const initial = findManifestRoomByHash() || manifestRooms[0];
+        loadManifestRoom(initial);
+      }
+
+      // ═══════════════ CALIBRATE POINTER & WHEEL INTERACTIONS ═══════════════
+      let dragState = null;
+
+      calViewport.addEventListener('pointerdown', (e) => {
+        if (e.button === 1 || (e.button === 0 && state.spaceDown)) {
+          e.preventDefault();
+          dragState = {
+            kind: 'pan-view',
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            origPanX: state.viewPanX,
+            origPanY: state.viewPanY,
+          };
+          calViewport.classList.add('dragging');
+          calViewport.setPointerCapture(e.pointerId);
+          return;
+        }
+        if (e.button !== 0 || !hasRoomData()) return;
+
+        // Dragging an existing point handle in point mode
+        const pinEl = e.target.closest('.point-pin');
+        if (state.tool === 'point' && pinEl) {
+          e.preventDefault();
+          const ref = pinEl.dataset.pointKind === 'center'
+            ? { kind: 'center' }
+            : { kind: 'seat', index: Number(pinEl.dataset.pointIndex) };
+          state.selectedPoint = ref;
+          state.repickActive = false;
+          pushUndo();
+          dragState = { kind: 'drag-point', ref };
+          calViewport.setPointerCapture(e.pointerId);
+          renderAll();
+          return;
+        }
+
+        if (state.tool === 'image') {
+          e.preventDefault();
+          pushUndo();
+          dragState = {
+            kind: 'drag-image',
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            origImageX: state.imageX,
+            origImageY: state.imageY,
+          };
+          calViewport.classList.add('dragging');
+          calViewport.setPointerCapture(e.pointerId);
+          return;
+        }
+
+        if (state.tool === 'point') {
+          const [sx, sy] = clientToScene(e.clientX, e.clientY);
+          const [ix, iy] = sceneToImagePx(sx, sy);
+          if (ix < 0 || ix > state.width || iy < 0 || iy > state.height) {
+            setStatus('请点击房间底图内部放置落点');
+            return;
+          }
+          const target = state.repickActive && state.selectedPoint
+            ? state.selectedPoint
+            : getNextPlacementTarget();
+          if (!target) {
+            state.selectedPoint = null;
+            renderAll();
+            setStatus('9 个落点已满：拖动圆点微调，或在右侧点选某一行再点「重标」');
+            return;
+          }
+          pushUndo();
+          setPointUV(target, [ix / state.width, iy / state.height]);
+          state.selectedPoint = target;
+          state.repickActive = false;
+          if (!state.guideManuallySet) state.showGuide = false;
+          const name = target.kind === 'center' ? '动画落点' : '座位 #' + (target.index + 1);
+          setStatus('已标定 ' + name + '（图坐标 ' + ix.toFixed(1) + ', ' + iy.toFixed(1) + ' px）');
+          renderAll();
+        }
+      });
+
+      calViewport.addEventListener('pointermove', (e) => {
+        if (hasRoomData()) {
+          const [sx, sy] = clientToScene(e.clientX, e.clientY);
+          const [ix, iy] = sceneToImagePx(sx, sy);
+          const inside = ix >= 0 && ix <= state.width && iy >= 0 && iy <= state.height;
+          calCursorReadout.textContent = inside
+            ? '图坐标：' + ix.toFixed(1) + ', ' + iy.toFixed(1) + ' px · UV：' +
+              (ix / state.width).toFixed(4) + ', ' + (iy / state.height).toFixed(4) +
+              ' · 场景：' + sx.toFixed(1) + ', ' + sy.toFixed(1)
+            : '图外 · 场景坐标：' + sx.toFixed(1) + ', ' + sy.toFixed(1);
+        }
+
+        if (!dragState) return;
+        if (dragState.kind === 'pan-view') {
+          state.viewPanX = dragState.origPanX + (e.clientX - dragState.startClientX);
+          state.viewPanY = dragState.origPanY + (e.clientY - dragState.startClientY);
+          renderCalibrateTransform();
+        } else if (dragState.kind === 'drag-image') {
+          const dx = (e.clientX - dragState.startClientX) / state.viewZoom;
+          const dy = (e.clientY - dragState.startClientY) / state.viewZoom;
+          state.imageX = dragState.origImageX + dx;
+          state.imageY = dragState.origImageY + dy;
+          renderCalibrateCanvas();
+          renderInspector();
+        } else if (dragState.kind === 'drag-point') {
+          const [sx, sy] = clientToScene(e.clientX, e.clientY);
+          const [ix, iy] = sceneToImagePx(sx, sy);
+          setPointUV(dragState.ref, [ix / state.width, iy / state.height]);
+          renderCalibrateCanvas();
+          renderInspector();
+        }
+      });
+
+      function endDrag() {
+        if (!dragState) return;
+        dragState = null;
+        calViewport.classList.remove('dragging');
+      }
+      calViewport.addEventListener('pointerup', endDrag);
+      calViewport.addEventListener('pointercancel', endDrag);
+
+      calViewport.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const factor = Math.exp(-e.deltaY * 0.0014);
+        if (state.tool === 'image' && !state.spaceDown && hasRoomData()) {
+          setUnitsPerPixel(L.roundTo(state.unitsPerPixel * factor, 4));
+          renderCalibrateCanvas();
+          renderInspector();
+        } else {
+          setViewZoom(state.viewZoom * factor, e.clientX, e.clientY);
+        }
+      }, { passive: false });
+
+      // ═══════════════ KEYBOARD SHORTCUTS ═══════════════
+      window.addEventListener('keydown', (e) => {
+        const inInput = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA');
+
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && !inInput) {
+          e.preventDefault();
+          performUndo();
+          return;
+        }
+        if (inInput) return;
+
+        if (e.code === 'Space' && state.view === 'calibrate') {
+          e.preventDefault();
+          state.spaceDown = true;
+          calViewport.classList.add('space-pan');
+          return;
+        }
+        if (state.view === 'calibrate' && (e.key === '1' || e.key.toLowerCase() === 'v')) {
+          state.tool = 'image';
+          renderAll();
+          return;
+        }
+        if (state.view === 'calibrate' && (e.key === '2' || e.key.toLowerCase() === 'p')) {
+          state.tool = 'point';
+          renderAll();
+          return;
+        }
+        if (state.view === 'calibrate' && e.key.toLowerCase() === 'h') {
+          state.hidePinLabels = !state.hidePinLabels;
+          renderCalibrateCanvas();
+          return;
+        }
+
+        // Arrow-key 1px (Shift=10px) nudge for selected point or image position
+        if (
+          state.view === 'calibrate' &&
+          hasRoomData() &&
+          (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')
+        ) {
+          e.preventDefault();
+          const step = e.shiftKey ? 10 : 1;
+          const dx = e.key === 'ArrowLeft' ? -step : (e.key === 'ArrowRight' ? step : 0);
+          const dy = e.key === 'ArrowUp' ? -step : (e.key === 'ArrowDown' ? step : 0);
+
+          if (state.selectedPoint && getPointUV(state.selectedPoint)) {
+            pushUndo();
+            const uv = getPointUV(state.selectedPoint);
+            const nx = uv[0] * state.width + dx;
+            const ny = uv[1] * state.height + dy;
+            setPointUV(state.selectedPoint, [nx / state.width, ny / state.height]);
+            renderAll();
+          } else if (state.tool === 'image') {
+            pushUndo();
+            state.imageX += dx;
+            state.imageY += dy;
+            renderAll();
+          }
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        if (e.code === 'Space') {
+          state.spaceDown = false;
+          calViewport.classList.remove('space-pan');
+        }
+      });
+
+      // ═══════════════ WIRE UI CONTROLS ═══════════════
+      tabCalibrate.addEventListener('click', () => {
+        state.view = 'calibrate';
+        renderAll();
+        fitCalibrateCamera();
+      });
+      tabPreview.addEventListener('click', () => {
+        state.view = 'preview';
+        renderAll();
+      });
+
+      $('btn-load-image').addEventListener('click', () => inputImage.click());
+      $('empty-pick-image').addEventListener('click', () => inputImage.click());
+      $('btn-import-json').addEventListener('click', () => inputJson.click());
+      $('empty-pick-json').addEventListener('click', () => inputJson.click());
+      $('btn-export-json').addEventListener('click', exportJsonFile);
+      $('btn-copy-json').addEventListener('click', copyJsonText);
+
+      inputImage.addEventListener('change', () => {
+        if (inputImage.files && inputImage.files[0]) loadImageFile(inputImage.files[0]);
+        inputImage.value = '';
+      });
+      inputJson.addEventListener('change', () => {
+        if (inputJson.files && inputJson.files[0]) importJsonFile(inputJson.files[0]);
+        inputJson.value = '';
+      });
+
+      // Drag & drop image or JSON onto window
+      let dragDepth = 0;
+      window.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        dragDepth++;
+        document.body.classList.add('drag-over');
+      });
+      window.addEventListener('dragover', (e) => e.preventDefault());
+      window.addEventListener('dragleave', () => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) document.body.classList.remove('drag-over');
+      });
+      window.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dragDepth = 0;
+        document.body.classList.remove('drag-over');
+        const files = Array.from(e.dataTransfer ? e.dataTransfer.files : []);
+        files.forEach((file) => {
+          if (file.type.startsWith('image/') || /\.(png|webp|jpe?g|avif)$/i.test(file.name)) {
+            loadImageFile(file);
+          } else if (file.type === 'application/json' || /\.json$/i.test(file.name)) {
+            importJsonFile(file);
+          }
+        });
+      });
+
+      btnToolImage.addEventListener('click', () => {
+        state.tool = 'image';
+        state.repickActive = false;
+        renderAll();
+      });
+      btnToolPoint.addEventListener('click', () => {
+        state.tool = 'point';
+        renderAll();
+      });
+      $('btn-view-in').addEventListener('click', () => setViewZoom(state.viewZoom * 1.25));
+      $('btn-view-out').addEventListener('click', () => setViewZoom(state.viewZoom / 1.25));
+      $('btn-view-fit').addEventListener('click', fitCalibrateCamera);
+      btnToggleGuide.addEventListener('click', () => {
+        state.guideManuallySet = true;
+        state.showGuide = !state.showGuide;
+        renderCalibrateCanvas();
+      });
+      btnTogglePinLabels.addEventListener('click', () => {
+        state.hidePinLabels = !state.hidePinLabels;
+        renderCalibrateCanvas();
+      });
+
+      // UnitsPerPixel & centerInScene inputs
+      let sliderUndoArmed = false;
+      rangeUpp.addEventListener('pointerdown', () => { sliderUndoArmed = true; });
+      rangeUpp.addEventListener('input', () => {
+        if (sliderUndoArmed) {
+          pushUndo();
+          sliderUndoArmed = false;
+        }
+        setUnitsPerPixel(rangeUpp.valueAsNumber);
+        renderCalibrateCanvas();
+        renderInspector();
+      });
+      numUpp.addEventListener('change', () => {
+        const val = Number(numUpp.value);
+        if (!Number.isFinite(val) || val <= 0) return;
+        pushUndo();
+        setUnitsPerPixel(val);
+        renderAll();
+      });
+
+      function applyCenterInSceneInput() {
+        if (!hasRoomData()) return;
+        const cx = Number(numCenterSceneX.value);
+        const cy = Number(numCenterSceneY.value);
+        if (!Number.isFinite(cx) || !Number.isFinite(cy)) return;
+        pushUndo();
+        const [ox, oy] = L.imageOriginFromCenterInScene({
+          width: state.width,
+          height: state.height,
+          unitsPerPixel: state.unitsPerPixel,
+          centerInScene: [cx, cy],
+          center: state.center,
+        });
+        state.imageX = ox;
+        state.imageY = oy;
+        renderAll();
+      }
+      numCenterSceneX.addEventListener('change', applyCenterInSceneInput);
+      numCenterSceneY.addEventListener('change', applyCenterInSceneInput);
+
+      $('btn-center-scene-x').addEventListener('click', () => {
+        if (!hasRoomData()) return;
+        pushUndo();
+        const centerInScene = getCurrentCenterInScene();
+        const [ox, oy] = L.imageOriginFromCenterInScene({
+          width: state.width,
+          height: state.height,
+          unitsPerPixel: state.unitsPerPixel,
+          centerInScene: [L.SCENE_WIDTH / 2, centerInScene[1]],
+          center: state.center,
+        });
+        state.imageX = ox;
+        state.imageY = oy;
+        renderAll();
+      });
+      $('btn-fit-scene-img').addEventListener('click', () => {
+        if (!hasRoomData()) return;
+        pushUndo();
+        resetImageToScene();
+        renderAll();
+        fitCalibrateCamera();
+      });
+
+      // Point management controls
+      $('btn-undo').addEventListener('click', performUndo);
+      $('btn-repick').addEventListener('click', () => {
+        if (!state.selectedPoint) return;
+        state.tool = 'point';
+        state.repickActive = !state.repickActive;
+        renderAll();
+      });
+      $('btn-clear-one').addEventListener('click', () => {
+        if (!state.selectedPoint || !getPointUV(state.selectedPoint)) return;
+        pushUndo();
+        if (state.selectedPoint.kind === 'center') state.center = null;
+        else state.seats[state.selectedPoint.index] = null;
+        state.repickActive = false;
+        renderAll();
+      });
+      $('btn-clear-all').addEventListener('click', () => {
+        if (countPlacedPoints() === 0) return;
+        pushUndo();
+        state.seats = Array(L.SEAT_COUNT).fill(null);
+        state.center = null;
+        state.selectedPoint = null;
+        state.repickActive = false;
+        renderAll();
+        setStatus('已清空全部落点');
+      });
+
+      function applyPointPxInput() {
+        if (!hasRoomData() || !state.selectedPoint) return;
+        const px = Number(numPtX.value);
+        const py = Number(numPtY.value);
+        if (!Number.isFinite(px) || !Number.isFinite(py)) return;
+        pushUndo();
+        setPointUV(state.selectedPoint, [px / state.width, py / state.height]);
+        renderAll();
+      }
+      numPtX.addEventListener('change', applyPointPxInput);
+      numPtY.addEventListener('change', applyPointPxInput);
+
+      // Card blackness controls (synced across both views)
+      function setCardBlack(val) {
+        const next = Math.round(L.clamp(Number(val) || 0, 0, 100));
+        state.cardBlackPercent = next;
+        renderAll();
+      }
+      calRangeBlack.addEventListener('input', () => setCardBlack(calRangeBlack.valueAsNumber));
+      calNumBlack.addEventListener('change', () => setCardBlack(calNumBlack.value));
+      prevRangeBlack.addEventListener('input', () => setCardBlack(prevRangeBlack.valueAsNumber));
+      prevNumBlack.addEventListener('change', () => setCardBlack(prevNumBlack.value));
+      document.querySelectorAll('[data-black-preset]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          pushUndo();
+          setCardBlack(Number(btn.dataset.blackPreset));
+        });
+      });
+
+      // Preview controls
+      $('custom-size-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const w = Math.round(L.clamp(Number(customW.value) || 1076, 320, 7680));
+        const h = Math.round(L.clamp(Number(customH.value) || 862, 320, 4320));
+        state.previewWidth = w;
+        state.previewHeight = h;
+        customW.value = String(w);
+        customH.value = String(h);
+        renderPreview();
+      });
+      $('btn-preview-actual').addEventListener('click', () => {
+        state.previewActual = !state.previewActual;
+        renderPreview();
+      });
+      $('btn-preview-guides').addEventListener('click', () => {
+        state.previewGuides = !state.previewGuides;
+        renderPreview();
+      });
+
+      new ResizeObserver(() => {
+        if (state.view === 'preview') renderPreview();
+      }).observe(previewViewport);
+
+      // Boot
+      initGuideLayer();
+      initPresetButtons();
+      renderAll();
+      fitCalibrateCamera();
+      initManifestSelector();
+    })();
+  </script>
+</body>
+</html>

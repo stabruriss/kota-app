@@ -4,6 +4,7 @@ import * as ipc from '../src/pty-client';
 import * as puppeteer from '../src/lib/puppeteer-dance';
 import type { DanceController } from '../src/lib/dance-settings';
 import { RightColumn } from '../src/chrome/RightColumn';
+import { createEmberDraft, emberStorageKey } from '../src/ember-config';
 
 // RightColumn renders this label once per render of its own, so it counts them.
 const columnRenders = vi.hoisted(() => ({ count: 0 }));
@@ -57,25 +58,26 @@ async function settled(props?: Parameters<typeof room>[0]) {
   return view;
 }
 
-/** The column as it lays out: 112 px faces, 8 px gaps, 10 px per visible edge. Transforms are ignored. */
-function layout() {
-  const box = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) });
+/** The column as it lays out: each card at its own height (112 px unless given), 8 px gaps, 10 px per visible edge. Transforms are ignored. */
+function layout(heights: Record<string, number> = {}) {
+  const height = (el: Element | null) => heights[(el as HTMLElement | null)?.dataset.card ?? ''] ?? 112;
+  const box = (left: number, top: number, width: number, h: number) => ({ left, top, width, height: h, right: left + width, bottom: top + h, x: left, y: top, toJSON: () => ({}) });
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     const own = this.closest<HTMLElement>('.rail-slot');
     if (own) {
       let top = 60;
       for (const el of tops()) {
         const depth = Number(el.style.getPropertyValue('--depth')) * 10;
-        if (Math.floor(Number(el.style.order) / 10) === Math.floor(Number(own.style.order) / 10)) return box(1012, top, 275, 112 + (this === own ? depth : 0));
-        top += 112 + depth + 8;
+        if (Math.floor(Number(el.style.order) / 10) === Math.floor(Number(own.style.order) / 10)) return box(1012, top, 275, height(own) + (this === own ? depth : 0));
+        top += height(el) + depth + 8;
       }
     }
-    const total = tops().reduce((sum, el) => sum + 120 + Number(el.style.getPropertyValue('--depth')) * 10, 0);
+    const total = tops().reduce((sum, el) => sum + height(el) + 8 + Number(el.style.getPropertyValue('--depth')) * 10, 0);
     if (this.classList.contains('sr-footer-slot')) return box(1012, 60 + total, 275, 30);
     if (this.classList.contains('system-agent-stack')) return box(1012, 60, 275, total + 30);
     return box(1000, 0, 300, 900);
   });
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(112);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return height(this.closest('.rail-slot')); });
 }
 
 const press = (el: Element, y: number) => fireEvent.pointerDown(el, { pointerId: 1, button: 0, buttons: 1, clientX: 1100, clientY: y });
@@ -153,7 +155,8 @@ describe('cards stay clickable', () => {
     await settled();
     const auto = screen.getByRole('switch', { name: 'Auto sync' });
     const controls = [auto, screen.getByRole('button', { name: 'Sync 3 changed files in room' }), screen.getByRole('button', { name: 'Set up Telegram Bot' }),
-      screen.getByRole('button', { name: 'Turn Dance on' }), screen.getByRole('button', { name: 'Open' }), screen.getByRole('button', { name: 'Post' })];
+      screen.getByRole('button', { name: 'Turn Dance on' }), screen.getByRole('button', { name: 'Open' }), screen.getByRole('button', { name: 'Post' }),
+      screen.getByRole('button', { name: 'New timer' })];
     for (const control of controls) {
       press(control, 100); moveTo(230); release(230);
       expect(document.querySelector('[data-dragging]')).toBeNull();
@@ -167,10 +170,10 @@ describe('cards stay clickable', () => {
     expect(screen.getByRole('dialog', { name: 'Bulletin Board' })).toBeInTheDocument();
   });
 
-  it('shows two Bartender actions in one row with short labels and full names', async () => {
+  it('writes both Bartender actions out in full', async () => {
     await settled();
-    expect(screen.getByRole('button', { name: 'Sync 3 changed files in room' })).toHaveTextContent(/^Sync 3$/);
-    expect(await screen.findByRole('button', { name: 'Push 2 changes to GitHub' })).toHaveTextContent(/^Push 2$/);
+    expect(screen.getByRole('button', { name: 'Sync 3 changed files in room' })).toHaveTextContent(/^Sync 3 changed files in room$/);
+    expect(await screen.findByRole('button', { name: 'Push 2 changes to GitHub' })).toHaveTextContent(/^Push 2 changes to GitHub$/);
   });
 
   it('leaves dialogs opened by a card alone', async () => {
@@ -189,6 +192,18 @@ describe('cards stay clickable', () => {
 });
 
 describe('dragging', () => {
+  it('stacks and reorders between cards of different heights', async () => {
+    // Violet 60–210, Bartender 218–283, Ember 291–386, Dance 394–497, Laughing Man 505–623, BBS 631–726.
+    layout({ violet: 150, bartender: 65, ember: 95, dance: 103, lm: 118, bbs: 95 });
+    await settled();
+    // A short card aims with its own middle: 60 px down puts it over the top of Ember.
+    dragBy('bartender', 60);
+    expect(shown()).toEqual(['violet', 'bartender ember', 'dance', 'lm', 'bbs']);
+    // A tall card aims with the middle of its first 112 px: 165 px down passes the 65 px card, short of the next one.
+    dragBy('violet', 165);
+    expect(shown()).toEqual(['bartender ember', 'violet', 'dance', 'lm', 'bbs']);
+  });
+
   it('stacks, reorders and moves a whole pile, saves each result, and keeps the same nodes', async () => {
     await settled();
     const nodes = ['violet', 'bartender', 'ember', 'dance', 'lm', 'bbs'].map((id) => [face(id), face(id).parentElement, slot(id).parentElement]);
@@ -362,6 +377,84 @@ describe('piles', () => {
     expect(shown()).toEqual(['violet', 'bartender', 'ember', 'lm', 'bbs']);
     expect(document.querySelector('[data-dragging]')).toBeNull();
     release(300);
+  });
+});
+
+describe('Ember without a status line', () => {
+  const emberCard = () => screen.getByRole('button', { name: 'Open Ember schedules and drafts' });
+  const editor = () => screen.queryByRole('navigation', { name: 'Editor steps' });
+  const list = () => screen.queryByRole('tablist', { name: 'Ember prompt views' });
+
+  it('offers New timer, which opens the new prompt editor and not the list', async () => {
+    await settled();
+    const button = within(emberCard()).getByRole('button', { name: 'New timer' });
+    expect(face('ember')).toHaveTextContent('New timer');
+    fireEvent.keyDown(button, { key: 'Enter' });
+    fireEvent.keyDown(button, { key: ' ' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(button);
+    expect(screen.getByRole('dialog', { name: 'Ember scheduled prompts' })).toBeInTheDocument();
+    expect(editor()).toBeInTheDocument();
+    expect(list()).not.toBeInTheDocument();
+  });
+
+  it('gives way to the status line and comes back when it clears', async () => {
+    window.localStorage.setItem(emberStorageKey(workspace.projectId)!, JSON.stringify({ drafts: [createEmberDraft('Check the release notes')], schedules: [], history: [] }));
+    await settled();
+    fireEvent.click(emberCard());
+    fireEvent.click(screen.getByRole('tab', { name: /Drafts/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close Ember' }));
+    expect(face('ember').querySelector('.ember-status')).toHaveTextContent('Deleted draft.');
+    expect(screen.queryByRole('button', { name: 'New timer' })).not.toBeInTheDocument();
+    // The card itself still opens the list.
+    fireEvent.click(emberCard());
+    expect(list()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'New' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close Ember' }));
+    expect(face('ember').querySelector('.ember-status')).toBeNull();
+    expect(within(emberCard()).getByRole('button', { name: 'New timer' })).toBeInTheDocument();
+  });
+
+  it('is out of reach while Ember lies under another card', async () => {
+    save([['violet', 'ember'], ['bartender'], ['dance'], ['lm'], ['bbs']]);
+    await settled();
+    expect(slot('ember')).toHaveAttribute('inert');
+    expect(slot('ember')).toContainElement(screen.getByRole('button', { name: 'New timer', hidden: true }));
+  });
+});
+
+describe('the Bartender account', () => {
+  const account = () => document.querySelector<HTMLElement>('.bartender-account');
+  it.each([
+    [{ kind: 'github', accountLogin: 'octo-studio', accountState: 'ok' }, 'octo-studio', 'on'],
+    [{ kind: 'github', accountLogin: 'octo-studio', accountState: 'needs_login' }, 'octo-studio', 'expired'],
+    [{ kind: 'github', accountLogin: 'octo-studio', accountState: 'missing' }, 'octo-studio', 'off'],
+    [{ kind: 'github', accountLogin: null, accountState: 'missing' }, 'local', 'off'],
+    [{ kind: 'github', accountLogin: 'octo-studio', accountState: 'unbound' }, 'local', 'off'],
+  ] as const)('shows %o as %s with the lamp %s', async (connection, name, lamp) => {
+    vi.mocked(ipc.projectConnectionStatus).mockResolvedValue(connection as ipc.ConnectionStatus);
+    await settled();
+    await waitFor(() => expect(account()).toHaveTextContent(name));
+    expect(account()).toHaveAttribute('data-login', lamp);
+    expect(face('bartender')).toContainElement(account());
+  });
+
+  it('shows local for a project that syncs on this computer only', async () => {
+    room({ workspace: { ...workspace, connection: { kind: 'local' } } });
+    await waitFor(() => expect(account()).toHaveTextContent('local'));
+    expect(account()).toHaveAttribute('data-login', 'off');
+  });
+
+  it('shows nothing until the connection is read', async () => {
+    let answer!: (status: ipc.ConnectionStatus) => void;
+    vi.mocked(ipc.projectConnectionStatus).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    await settled();
+    expect(account()).toBeNull();
+    // Reads in flight are shared across components by project; let this one finish so later tests start clean.
+    await act(async () => { answer({ kind: 'github', accountLogin: 'mock', accountState: 'ok' }); });
+    expect(account()).toHaveTextContent('mock');
   });
 });
 

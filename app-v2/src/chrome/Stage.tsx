@@ -1,28 +1,22 @@
-/** Stage — round-table canvas (post-W3, no tile-mode terminals).
- *
- *  After W3 the round-table is purely scene decoration: seats, hearth,
- *  color picker, agent ribbon. Live agent terminals render as floating
- *  windows in <AgentWindowsLayer> (mounted by App.tsx as a sibling),
- *  not as tiles inside the desk.
- *
- *  Per HANDOFF-W-FloatingWindows.md: layoutMode (1/2/3/4 tiles) and the
- *  brass tether are retired — windows live in viewport coords, free of
- *  the scene's transform stack. Seats still show a "pill" affordance
- *  for any agent that has a live PTY (= a window somewhere). */
+/** The room owns the artwork, seat cards and centerpiece. Terminal windows
+ *  stay in viewport coordinates in the sibling AgentWindowsLayer. */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { Agent, AgentId, SeatState } from '../types/scene';
-import { AGENTS, SCENES, SEAT_POSITIONS, type SceneKey } from '../mock/fixtures';
+import { AGENTS, SCENES, SEAT_IDS, type SceneKey } from '../mock/fixtures';
 import { Hearth, type Centerpiece } from './Hearth';
-import { ColorPicker, type DeskTheme, type RoomTheme } from './ColorPicker';
+import { ColorPicker } from './ColorPicker';
+import { glassFinish, RoomArea } from './RoomView';
+import { cameraSetting, computeRoomLayout, DEFAULT_ROOM_VIEW, getRoom, type RoomTheme, type RoomView } from '../lib/room-layout';
 import { AgentRibbon } from './AgentRibbon';
 import { PrivacyPopover } from './PrivacyPopover';
 import type { AgentAtTable, OffTableAgent, WorkingHero } from '../types/agentbar';
 import { WorkingHeroPicker } from './WorkingHeroPicker';
 import { AgentCommendButton } from './AgentCommendButton';
-import { ProjectAgentName } from './ProjectAgentName';
+import { projectAgentNameFields } from './ProjectAgentName';
+import { getTitleDef } from '../lib/agent-titles';
 import { ProviderBadge } from './ProviderBadge';
 import { VioletRoomPanel, trimVioletRoomHistoryCache, type VioletComposerRetryRequest } from './VioletRoomPanel';
 import { VioletRoomSearch } from './VioletRoomSearch';
@@ -35,24 +29,54 @@ import { MAX_AGENT_SLOTS } from '../lib/agent-slots';
 import type { RoomQuoteInsertResult, RoomQuoteReference } from '../lib/room-quote';
 import { StageComposerRailHost } from './SidebarRailCollapse';
 
-const SCENE_W = 1120;
-const SCENE_H = 660;
 const ROOM_RESTORE_OVERLAY_DELAY_MS = 500;
 const ROOM_RESTORE_PROGRESS_DELAY_MS = 3000;
-// S11-v2 — painted tag geometry. 176 wide, 35° tilt (softer than v1's
-// 40° — the parchment + inked border start looking crushed past 40).
 const SEAT_DRAG_THRESHOLD_PX = 5;
 const SEAT_DRAG_HIT_RADIUS_PX = 95;
 const EMPTY_UNSUPPORTED_AGENT_PROVIDERS: ReadonlyMap<AgentId, string> = new Map();
 
-// SEAT_POSITIONS stay as-is; seats read as hand-painted wooden cards
-// pinned flush to the desk with a brass tack instead of a stick + pin.
-const SEAT_W = 176;
+function SeatFace({ id, agent, unsupportedProvider }: {
+  id: AgentId;
+  agent: Agent;
+  unsupportedProvider?: string;
+}) {
+  const fields = agent.nameFields ?? projectAgentNameFields(agent.name);
+  const title = getTitleDef(fields.titleId)?.abbr;
+  return (
+    <div className="seat-front">
+      <span
+        className={`seat-avatar tavern-avatar-art ${agent.avatarClass ?? providerAvatarClass(id)}`}
+        style={avatarImageStyleForId(agent.avatarId)}
+        aria-hidden
+      />
+      <div className="seat-name">
+        <span>{title && `${title} `}{fields.given}</span>
+        {fields.middle && <span>{fields.middle}</span>}
+        {fields.surname && <span>{fields.surname}</span>}
+      </div>
+      {unsupportedProvider
+        ? <span className="seat-unsupported">Unsupported · {unsupportedProvider}</span>
+        : <ProviderBadge provider={agent.provider} size={16} />}
+    </div>
+  );
+}
 
-// Pill geometry (for open agents — when their terminal is on the desk).
-const PILL_W = 176;
+function resetSeatTilt(event: ReactPointerEvent<HTMLDivElement>) {
+  event.currentTarget.style.removeProperty('--seat-turn');
+}
 
-// ───────────────────────────────────────────── Seat card ─────
+function tiltSeat(event: ReactPointerEvent<HTMLDivElement>) {
+  if (event.pointerType !== 'mouse' || event.buttons) return;
+  const card = event.currentTarget;
+  const rect = card.getBoundingClientRect();
+  const turn = ((event.clientX - rect.left) / rect.width * 2 - 1) * 20;
+  card.style.setProperty('--seat-turn', `${turn.toFixed(2)}deg`);
+}
+
+function seatReturnPhase() {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? '' : 'returning';
+}
+
 function SeatCard({
   id,
   slotId,
@@ -73,7 +97,6 @@ function SeatCard({
   onContextMenu,
   onCommend,
   record,
-  projectName,
   fileTreeHover,
   working,
   dreaming,
@@ -82,8 +105,8 @@ function SeatCard({
   dragging,
 }: {
   id: AgentId;
-  slotId?: string;
-  pos: { left: number; top: number };
+  slotId: string;
+  pos: CSSProperties;
   state: SeatState;
   onClick: () => void;
   onDoubleClick?: () => void;
@@ -100,7 +123,6 @@ function SeatCard({
   onContextMenu?: (id: AgentId, point: { x: number; y: number }) => void;
   onCommend?: (id: AgentId, source: ProjectAgentCommendSource) => void;
   record?: ProjectAgentRecord;
-  projectName?: string | null;
   fileTreeHover?: boolean;
   working?: boolean;
   dreaming?: boolean;
@@ -108,40 +130,47 @@ function SeatCard({
   seatIndex?: number;
   dragging?: 'origin' | 'target-swap' | 'target-move' | null;
 }) {
+  const [phase, setPhase] = useState<'' | 'resting' | 'returning'>('');
+  const resting = phase === 'resting';
+  useEffect(() => {
+    if (!resting) return;
+    const timer = window.setTimeout(() => setPhase(seatReturnPhase()), 2500);
+    return () => window.clearTimeout(timer);
+  }, [resting]);
+
   if (state === 'empty') {
     return (
       <div
         className={`seat empty ${recruitPickerOpen ? 'picker-open' : ''} ${dragging === 'target-move' ? 'drop-target drop-move' : ''}`}
-        style={{ left: pos.left, top: pos.top }}
+        style={recruitPickerOpen ? { ...pos, zIndex: MAX_AGENT_SLOTS + 1 } : pos}
         data-seat-index={seatIndex}
         onMouseEnter={onOpenRecruitDialog ? undefined : onOpenRecruitPicker}
         onMouseLeave={onCloseRecruitPicker}
-        onClick={(event) => {
-          event.stopPropagation();
-          (onOpenRecruitDialog ?? onOpenRecruitPicker)?.();
-          onClick();
-        }}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            (onOpenRecruitDialog ?? onOpenRecruitPicker)?.();
-          }
           if (event.key === 'Escape') onCloseRecruitPicker?.();
         }}
-        role="button"
-        tabIndex={0}
-        aria-label="Open seat (add agent)"
-        aria-expanded={!!recruitPickerOpen}
-        data-testid={`seat-${slotId ?? id}`}
       >
-        <div className="se-plus">+</div>
-        <div className="se-lbl">Open seat</div>
+        <button
+          type="button"
+          className="seat-add"
+          aria-label="Open seat (add agent)"
+          aria-expanded={!!recruitPickerOpen}
+          data-testid={`seat-${slotId}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            (onOpenRecruitDialog ?? onOpenRecruitPicker)?.();
+          }}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden>
+            <path d="M12 3.5v17M3.5 12h17" />
+          </svg>
+        </button>
         {!onOpenRecruitDialog && recruitPickerOpen && workingHeroes && onIncarnateHero && (
           <WorkingHeroPicker
             heroes={workingHeroes}
             unavailableHeroIds={unavailableHeroIds ?? liveAgents}
             onSelect={onIncarnateHero}
-            testIdPrefix={`incarnate-seat-${slotId ?? id}`}
+            testIdPrefix={`incarnate-seat-${slotId}`}
           />
         )}
       </div>
@@ -153,26 +182,27 @@ function SeatCard({
     role: 'Working agent',
     hue: 'var(--brass-bright)',
   };
-  const pillLeft = pos.left + (SEAT_W - PILL_W) / 2;
-  const left = pill ? pillLeft : pos.left;
   const effectiveState = working ? 'thinking' : state;
   const unsupported = !!unsupportedProvider;
-  return (
+  const card = (
     <div
       className={[
         'seat',
-        pill ? 'pill' : '',
+        phase,
         effectiveState,
         working ? 'working' : '',
         dreaming ? 'dreaming' : '',
         unsupported ? 'unsupported' : '',
-        agent.captain ? 'captain' : '',
         fileTreeHover ? 'file-tree-hover' : '',
         dragging === 'origin' ? 'drag-origin' : '',
         dragging === 'target-swap' ? 'drop-target drop-swap' : '',
         dragging === 'target-move' ? 'drop-target drop-move' : '',
       ].filter(Boolean).join(' ')}
-      style={{ left, top: pos.top }}
+      style={pos}
+      {...(resting && { inert: '' })}
+      onPointerMove={tiltSeat}
+      onPointerDown={resetSeatTilt}
+      onPointerLeave={resetSeatTilt}
       data-seat-index={seatIndex}
       onClick={unsupported ? undefined : onClick}
       onDoubleClick={unsupported ? undefined : onDoubleClick}
@@ -200,32 +230,9 @@ function SeatCard({
       data-pill={pill ? 'true' : 'false'}
       data-working={working ? 'true' : 'false'}
       data-dreaming={dreaming ? 'true' : 'false'}
-      data-testid={`seat-${slotId ?? id}`}
+      data-testid={`seat-${slotId}`}
     >
-      <div className="seat-plate" aria-hidden />
-      <div className="seat-front">
-        <span
-          className={`seat-avatar tavern-avatar-art ${agent.avatarClass ?? providerAvatarClass(id)}`}
-          style={avatarImageStyleForId(agent.avatarId)}
-          aria-hidden
-        >
-          <span />
-          <i />
-          <b />
-        </span>
-        <div className="seat-text">
-          <div className="seat-name">
-            <ProjectAgentName name={agent.name} projectName={projectName} compact />
-            {agent.captain && <span className="seat-star">★</span>}
-            {unsupportedProvider && (
-              <span className="seat-unsupported">Unsupported · {unsupportedProvider}</span>
-            )}
-          </div>
-          <ProviderBadge provider={agent.provider} size={16} />
-        </div>
-        {agent.captain && <div className="seat-lamp" aria-hidden>🕯</div>}
-      </div>
-      <div className="seat-tack" aria-hidden />
+      <SeatFace id={id} agent={agent} unsupportedProvider={unsupportedProvider} />
       {!unsupported && (
         <AgentCommendButton
           agentId={id}
@@ -237,42 +244,55 @@ function SeatCard({
       )}
     </div>
   );
+  // The light is a sibling, so it stays accessible while the card is inert
+  // and can't initiate a drag or open the terminal.
+  return (
+    <>
+      {card}
+      <div className="seat-light-anchor" style={pos}>
+        <button
+          type="button"
+          className={`seat-light ${phase}`}
+          aria-label={`${resting ? 'Restore' : 'Collapse'} ${agent.name}’s card`}
+          onClick={() => setPhase(resting ? seatReturnPhase() : 'resting')}
+          onAnimationEnd={(event) => {
+            if (event.animationName === 'seatBurst') setPhase('');
+          }}
+        />
+      </div>
+    </>
+  );
 }
 
-// ──────────────────────── Fit wrapper (scene ↔ stage scale) ─────
-function RtSceneFit({ children }: { children: ReactNode }) {
+function useRoomLayout(theme: RoomTheme) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const PAD_X = 40;
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const area = ref.current!;
     const update = () => {
-      const rect = el.getBoundingClientRect();
-      const availW = rect.width  - PAD_X;
-      const availH = rect.height;
-      const sw = availW / SCENE_W;
-      const sh = availH / SCENE_H;
-      const s  = Math.min(sw, sh * 1.25, 0.95);
-      el.style.setProperty('--rt-scale', Math.max(0.48, s).toFixed(3));
+      const { width, height } = area.getBoundingClientRect();
+      setSize(prev => prev.width === width && prev.height === height ? prev : { width, height });
     };
     update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    window.addEventListener('resize', update);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener('resize', update);
-    };
+    const observer = new ResizeObserver(update);
+    observer.observe(area);
+    return () => observer.disconnect();
   }, []);
-  return <div ref={ref} className="rt-scene-fit">{children}</div>;
+  const room = getRoom(theme);
+  const layout = useMemo(
+    () => computeRoomLayout(room.data, size.width, size.height),
+    [room, size],
+  );
+  return { ref, room, layout };
 }
+
+const ghostTransform = (x: number, y: number) =>
+  `translate(${x}px, ${y}px) translate(-50%, -60%) scale(var(--ghost-scale))`;
 
 // ─────────────────────────────────────────────── Stage root ─────
 export interface StageProps {
   sceneKey: SceneKey;
-  /** Which agents have a live PTY (= a floating window somewhere).
-   *  Used only to flip the matching seat into its compact "pill" form
-   *  so the desk reads as "this agent is recruited and around." */
+  /** Live terminals can be focused directly from the corresponding seat. */
   liveAgents: Set<AgentId>;
   workingAgents?: ReadonlySet<AgentId>;
   workingStartedAt?: ReadonlyMap<AgentId, string>;
@@ -304,15 +324,11 @@ export interface StageProps {
   ) => void;
   onCommendAgent?: (id: AgentId, source: ProjectAgentCommendSource) => void;
   centerpiece: Centerpiece;
-  roomColor: string;
-  deskColor: string;
   roomTheme: RoomTheme;
-  deskTheme: DeskTheme;
+  roomView?: RoomView;
+  onChangeRoomView?: (view: RoomView) => void;
   onChangeCenter: (c: Centerpiece) => void;
-  onChangeRoom: (color: string) => void;
-  onChangeDesk: (color: string) => void;
   onChangeRoomTheme: (theme: RoomTheme) => void;
-  onChangeDeskTheme: (theme: DeskTheme) => void;
   workingHeroes?: readonly WorkingHero[];
   agentMeta?: Readonly<Record<AgentId, Agent>>;
   unsupportedAgentProviders?: ReadonlyMap<AgentId, string>;
@@ -381,15 +397,11 @@ export function Stage({
   onAgentContextMenu,
   onCommendAgent,
   centerpiece,
-  roomColor,
-  deskColor,
   roomTheme,
-  deskTheme,
+  roomView = DEFAULT_ROOM_VIEW,
+  onChangeRoomView,
   onChangeCenter,
-  onChangeRoom,
-  onChangeDesk,
   onChangeRoomTheme,
-  onChangeDeskTheme,
   workingHeroes = [],
   agentMeta,
   unsupportedAgentProviders = EMPTY_UNSUPPORTED_AGENT_PROVIDERS,
@@ -472,8 +484,9 @@ export function Stage({
   const privacyWrapRef = useRef<HTMLDivElement | null>(null);
   const fileTreeHoveredAgent = useFileTreeAgentHover();
   const scene = SCENES[sceneKey]!;
-  const tableSlots = tableSlotsProp ?? SEAT_POSITIONS.map((s) => (
-    scene.seatStates[s.id] && scene.seatStates[s.id] !== 'empty' ? s.id : null
+  const { ref: roomRef, room, layout } = useRoomLayout(roomTheme);
+  const tableSlots = tableSlotsProp ?? SEAT_IDS.map((id) => (
+    scene.seatStates[id] && scene.seatStates[id] !== 'empty' ? id : null
   ));
 
   // Seat drag-swap. Press a seated card, move past the threshold to lift it,
@@ -481,7 +494,8 @@ export function Stage({
   // driven imperatively; only over-target changes go through React state.
   const [seatDrag, setSeatDrag] = useState<{ fromIndex: number; overIndex: number; x: number; y: number } | null>(null);
   const seatPressRef = useRef<{ index: number; x: number; y: number } | null>(null);
-  const seatDragRunRef = useRef<{ fromIndex: number; overIndex: number; rects: (DOMRect | null)[] } | null>(null);
+  type SeatTarget = { index: number; x: number; y: number };
+  const seatDragRunRef = useRef<{ fromIndex: number; overIndex: number; targets: SeatTarget[] } | null>(null);
   const seatGhostRef = useRef<HTMLDivElement | null>(null);
   const suppressSeatClickRef = useRef(false);
   const seatRingRef = useRef<HTMLDivElement | null>(null);
@@ -503,7 +517,7 @@ export function Stage({
     const positionGhost = (x: number, y: number) => {
       const node = seatGhostRef.current;
       if (node) {
-        node.style.transform = `translate(${x}px, ${y}px) translate(-50%, -60%) scale(1.06) rotate(1.6deg)`;
+        node.style.transform = ghostTransform(x, y);
       }
     };
     const onMove = (event: PointerEvent) => {
@@ -515,14 +529,20 @@ export function Stage({
           seatPressRef.current = null;
           return;
         }
-        const rects: (DOMRect | null)[] = SEAT_POSITIONS.map(() => null);
+        // Snapshot both ways to aim at a vacancy: the old card center and the visible +.
+        const targets: SeatTarget[] = [];
+        function addTarget(index: number, node: Element) {
+          const { left, top, width, height } = node.getBoundingClientRect();
+          targets.push({ index, x: left + width / 2, y: top + height / 2 });
+        }
         ring.querySelectorAll<HTMLElement>('[data-seat-index]').forEach((node) => {
           const index = Number(node.dataset.seatIndex);
-          if (Number.isInteger(index) && index >= 0 && index < rects.length) {
-            rects[index] = node.getBoundingClientRect();
-          }
+          if (index === press.index) return;
+          addTarget(index, node);
+          const add = node.querySelector('.seat-add');
+          if (add) addTarget(index, add);
         });
-        seatDragRunRef.current = { fromIndex: press.index, overIndex: -1, rects };
+        seatDragRunRef.current = { fromIndex: press.index, overIndex: -1, targets };
         seatPressRef.current = null;
         setSeatDrag({ fromIndex: press.index, overIndex: -1, x: event.clientX, y: event.clientY });
       }
@@ -531,12 +551,8 @@ export function Stage({
       positionGhost(event.clientX, event.clientY);
       let over = -1;
       let best = Number.POSITIVE_INFINITY;
-      run.rects.forEach((rect, index) => {
-        if (!rect || index === run.fromIndex) return;
-        const distance = Math.hypot(
-          event.clientX - (rect.left + rect.width / 2),
-          event.clientY - (rect.top + rect.height / 2),
-        );
+      run.targets.forEach(({ index, x, y }) => {
+        const distance = Math.hypot(event.clientX - x, event.clientY - y);
         if (distance < SEAT_DRAG_HIT_RADIUS_PX && distance < best) {
           best = distance;
           over = index;
@@ -710,31 +726,23 @@ export function Stage({
     <div
       className={[
         'stage',
-        `room-theme-${roomTheme}`,
         agentsHydrating ? 'agents-hydrating' : '',
       ].join(' ')}
       aria-busy={agentsHydrating ? 'true' : undefined}
-      style={{ '--room-tint-color': roomColor } as CSSProperties}
+      style={{ '--seat-black': `${room.data.cardBlackPercent}%` } as CSSProperties}
     >
-      {/* Room tint lives at .stage level (not inside .rt-scene) so it
-          fills the whole room area instead of only the 1120×660 scene
-          rectangle — fixes the visible dark border around the desk. */}
-      <div className="room-tint" data-testid="room-tint" aria-hidden />
-
-      <div className="stage-room-area">
-        {/* Painter stays near the room controls. Target selection lives
-            below the table now, directly above the composer. */}
+      <RoomArea areaRef={roomRef} camera={layout.camera} view={roomView} onChange={onChangeRoomView}>
+        <div className="room-art" aria-hidden>
+          <img
+            src={room.image} alt="" draggable={false}
+            style={{ ...layout.image, transformOrigin: `${room.data.center[0] * 100}% ${room.data.center[1] * 100}%` }}
+          />
+        </div>
         <div className="stage-tools">
           <ColorPicker
-            roomColor={roomColor}
-            deskColor={deskColor}
             roomTheme={roomTheme}
-            deskTheme={deskTheme}
             centerpiece={centerpiece}
-            onChangeRoom={onChangeRoom}
-            onChangeDesk={onChangeDesk}
             onChangeRoomTheme={onChangeRoomTheme}
-            onChangeDeskTheme={onChangeDeskTheme}
             onChangeCenter={onChangeCenter}
           />
           {projectId && <ProjectSettings key={projectId} projectId={projectId} projectName={projectName ?? projectId} workspace={workspace} />}
@@ -800,146 +808,119 @@ export function Stage({
         </div>
 
         <div className="rt-stage">
-          <RtSceneFit>
-            <div className="rt-scene">
-              <div
-                className={`rt-desk desk-theme-${deskTheme}`}
-                style={{ '--desk-tint-color': deskColor } as CSSProperties}
-              >
-                <div className="desk-tint" data-testid="desk-tint" aria-hidden />
-                <div className="rt-hearth">
-                  <div className="rt-hearth-ring" />
-                </div>
-              </div>
-              {/* Hearth animation — rendered OUTSIDE the tilted .rt-desk
-                  so the sprite stands up (faces camera) instead of being
-                  squashed into the desk plane. */}
-              <div
-                id="hearth-anim-slot"
-                className="rt-hearth-slot"
-                aria-hidden
-              >
-                <AnimatePresence mode="sync">
-                  <motion.div
-                    key={centerpiece}
-                    className="rt-hearth-fade"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.22, ease: 'easeOut' }}
-                  >
-                    <Hearth centerpiece={centerpiece} />
-                  </motion.div>
-                </AnimatePresence>
-              </div>
-              <div
-                className="seat-ring"
-                ref={seatRingRef}
-                onPointerDown={onSeatRingPointerDown}
-                onClickCapture={onSeatRingClickCapture}
-              >
-                {SEAT_POSITIONS.map((p, index) => {
-                  const agentId = tableSlots[index] ?? null;
-                  return (
-                    <SeatCard
-                      key={p.id}
-                      id={agentId ?? p.id}
-                      slotId={p.id}
-                      seatIndex={index}
-                      dragging={seatDrag
-                        ? (index === seatDrag.fromIndex
-                          ? 'origin'
-                          : index === seatDrag.overIndex
-                            ? (agentId ? 'target-swap' : 'target-move')
-                            : null)
-                        : null}
-                      pos={p}
-                      state={agentId ? stateForAgent(agentId) : 'empty'}
-                      onClick={() => {
-                        if (agentId) openSeatAgent(agentId);
-                      }}
-                      onDoubleClick={agentId && !agentsHydrating ? () => { cancelDanceSeatClick(); onDblClickAgent?.(agentId); } : undefined}
-                      onContextMenu={
-                        agentId && onAgentContextMenu && !agentsHydrating
-                          ? (id, point) => { cancelDanceSeatClick(); onAgentContextMenu(id, point, 'table-card'); }
-                          : undefined
-                      }
-                      onCommend={agentId && !agentsHydrating ? onCommendAgent : undefined}
-                      record={agentId ? agentRecords?.[agentId] : undefined}
-                      projectName={projectName}
-                      pill={agentId ? liveAgents.has(agentId) : false}
-                      fileTreeHover={agentId ? fileTreeHoveredAgent === agentId : false}
-                      working={agentId ? workingAgents?.has(agentId) : false}
-                      dreaming={agentId ? dreamingStatusAgents?.has(agentId) : false}
-                      unsupportedProvider={agentId
-                        ? unsupportedAgentProviders.get(agentId)
-                        : undefined}
-                      recruitPickerOpen={!agentId && recruitSeatIndex === index}
-                      workingHeroes={workingHeroes}
-                      agentMeta={agentMeta}
-                      liveAgents={liveAgents}
-                      unavailableHeroIds={unavailableHeroIds}
-                      onOpenRecruitDialog={!agentId && onOpenAgentSlotAdd ? () => {
-                        if (!agentsHydrating && !seatDragRunRef.current) onOpenAgentSlotAdd(index);
-                      } : undefined}
-                      onOpenRecruitPicker={() => {
-                        if (agentsHydrating) return;
-                        // A drag pointer passes through the ghost onto empty
-                        // seats; hovering a drop target must not pop recruit.
-                        if (seatDragRunRef.current) return;
-                        if (!agentId) setRecruitSeatIndex(index);
-                        else onOpenAgent(agentId);
-                      }}
-                      onCloseRecruitPicker={() => {
-                        if (recruitSeatIndex === index) setRecruitSeatIndex(null);
-                      }}
-                      onIncarnateHero={(hero) => {
-                        if (agentsHydrating) return;
-                        setRecruitSeatIndex(null);
-                        onIncarnateHero?.(hero, index);
-                      }}
-                    />
-                  );
-                })}
-                {seatDrag && (() => {
-                  const ghostId = tableSlots[seatDrag.fromIndex] ?? null;
-                  if (!ghostId) return null;
-                  const ghostAgent = agentMeta?.[ghostId] ?? AGENTS[ghostId] ?? {
-                    name: ghostId,
-                    emoji: '◇',
-                    role: 'Working agent',
-                    hue: 'var(--brass-bright)',
-                  };
-                  // Portal to <body>: the round table sits under transformed
-                  // ancestors (.rt-scene translate/scale), which would hijack
-                  // position:fixed and offset the ghost from the pointer.
-                  return createPortal(
-                    <div
-                      className="seat seat-drag-ghost"
-                      ref={seatGhostRef}
-                      style={{ transform: `translate(${seatDrag.x}px, ${seatDrag.y}px) translate(-50%, -60%) scale(1.06) rotate(1.6deg)` }}
-                      aria-hidden
-                    >
-                      <div className="seat-plate" aria-hidden />
-                      <div className="seat-front">
-                        <span
-                          className={`seat-avatar tavern-avatar-art ${ghostAgent.avatarClass ?? providerAvatarClass(ghostId)}`}
-                          style={avatarImageStyleForId(ghostAgent.avatarId)}
-                          aria-hidden
-                        >
-                          <span />
-                          <i />
-                          <b />
-                        </span>
-                        <div className="seat-name">{ghostAgent.name}</div>
-                      </div>
-                    </div>,
-                    document.body,
-                  );
-                })()}
-              </div>
+          <div
+            className="seat-ring"
+            style={{ transformOrigin: `${layout.camera.x}px ${layout.camera.y}px` }}
+            ref={seatRingRef}
+            onPointerDown={onSeatRingPointerDown}
+            onClickCapture={onSeatRingClickCapture}
+          >
+            <div id="hearth-anim-slot" className="rt-hearth-slot" style={layout.slot} aria-hidden>
+              <AnimatePresence mode="sync">
+                <motion.div
+                  key={centerpiece}
+                  className="rt-hearth-fade"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.22, ease: 'easeOut' }}
+                >
+                  <Hearth centerpiece={centerpiece} />
+                </motion.div>
+              </AnimatePresence>
             </div>
-          </RtSceneFit>
+            {layout.seats.map((pos, index) => {
+              const slotId = SEAT_IDS[index];
+              const agentId = tableSlots[index] ?? null;
+              return (
+                <SeatCard
+                  key={`${projectRoot}:${slotId}:${agentId}`}
+                  id={agentId ?? slotId}
+                  slotId={slotId}
+                  seatIndex={index}
+                  dragging={seatDrag
+                    ? (index === seatDrag.fromIndex
+                      ? 'origin'
+                      : index === seatDrag.overIndex
+                        ? (agentId ? 'target-swap' : 'target-move')
+                        : null)
+                    : null}
+                  pos={pos}
+                  state={agentId ? stateForAgent(agentId) : 'empty'}
+                  onClick={() => {
+                    if (agentId) openSeatAgent(agentId);
+                  }}
+                  onDoubleClick={agentId && !agentsHydrating ? () => { cancelDanceSeatClick(); onDblClickAgent?.(agentId); } : undefined}
+                  onContextMenu={
+                    agentId && onAgentContextMenu && !agentsHydrating
+                      ? (id, point) => { cancelDanceSeatClick(); onAgentContextMenu(id, point, 'table-card'); }
+                      : undefined
+                  }
+                  onCommend={agentId && !agentsHydrating ? onCommendAgent : undefined}
+                  record={agentId ? agentRecords?.[agentId] : undefined}
+                  pill={agentId ? liveAgents.has(agentId) : false}
+                  fileTreeHover={agentId ? fileTreeHoveredAgent === agentId : false}
+                  working={agentId ? workingAgents?.has(agentId) : false}
+                  dreaming={agentId ? dreamingStatusAgents?.has(agentId) : false}
+                  unsupportedProvider={agentId
+                    ? unsupportedAgentProviders.get(agentId)
+                    : undefined}
+                  recruitPickerOpen={!agentId && recruitSeatIndex === index}
+                  workingHeroes={workingHeroes}
+                  agentMeta={agentMeta}
+                  liveAgents={liveAgents}
+                  unavailableHeroIds={unavailableHeroIds}
+                  onOpenRecruitDialog={!agentId && onOpenAgentSlotAdd ? () => {
+                    if (!agentsHydrating && !seatDragRunRef.current) onOpenAgentSlotAdd(index);
+                  } : undefined}
+                  onOpenRecruitPicker={() => {
+                    if (agentsHydrating) return;
+                    // A drag pointer passes through the ghost onto empty
+                    // seats; hovering a drop target must not pop recruit.
+                    if (seatDragRunRef.current) return;
+                    if (!agentId) setRecruitSeatIndex(index);
+                    else onOpenAgent(agentId);
+                  }}
+                  onCloseRecruitPicker={() => {
+                    if (recruitSeatIndex === index) setRecruitSeatIndex(null);
+                  }}
+                  onIncarnateHero={(hero) => {
+                    if (agentsHydrating) return;
+                    setRecruitSeatIndex(null);
+                    onIncarnateHero?.(hero, index);
+                  }}
+                />
+              );
+            })}
+            {seatDrag && (() => {
+              const ghostId = tableSlots[seatDrag.fromIndex] ?? null;
+              if (!ghostId) return null;
+              const ghostAgent = agentMeta?.[ghostId] ?? AGENTS[ghostId] ?? {
+                name: ghostId,
+                emoji: '◇',
+                role: 'Working agent',
+                hue: 'var(--brass-bright)',
+              };
+              // Keep the drag preview above the clipped room and its tools.
+              return createPortal(
+                <div
+                  className={`seat seat-drag-ghost${seatDrag.overIndex >= 0 && !tableSlots[seatDrag.overIndex] ? ' over-empty' : ''}`}
+                  data-glass={glassFinish(roomView.card)}
+                  ref={seatGhostRef}
+                  style={{
+                    '--seat-black': `${room.data.cardBlackPercent}%`,
+                    '--seat-glass': roomView.card / 100,
+                    '--ghost-scale': cameraSetting(layout.camera, roomView.camera).cardScale * 1.06,
+                    transform: ghostTransform(seatDrag.x, seatDrag.y),
+                  } as CSSProperties}
+                  aria-hidden
+                >
+                  <SeatFace id={ghostId} agent={ghostAgent} />
+                </div>,
+                document.body,
+              );
+            })()}
+          </div>
         </div>
 
         {children}
@@ -1021,7 +1002,7 @@ export function Stage({
             <button type="button" onClick={onRetryAgentHydration}>Retry</button>
           </div>
         )}
-      </div>
+      </RoomArea>
 
       <div className="stage-bottom-dock">
         <AgentRibbon

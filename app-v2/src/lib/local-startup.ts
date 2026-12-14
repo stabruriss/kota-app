@@ -37,7 +37,7 @@ export const localStartStage = (stage: string) => ({
   session_ready: 'Start Pi session', session_commit: 'Connect session', session_takeover: 'Confirm session takeover',
 }[stage] ?? 'Start session');
 export function localStartErrorText(error: LocalStartError): string {
-  if (['auto_route_models_required', 'auto_route_invalid', 'jev_key_required', 'jev_key_rejected'].includes(error.code)) return stringErrorText(error);
+  if (['auto_route_models_required', 'auto_route_invalid'].includes(error.code)) return stringErrorText(error);
   if (error.code === 'model_required') return 'Choose a model to start this agent.';
   if (error.code === 'provider_not_signed_in') return 'This provider is not signed in. Sign in or choose another model.';
   if (error.code === 'credential_invalid' || error.code === 'azure_resource_missing') return 'This provider needs to sign in again.';

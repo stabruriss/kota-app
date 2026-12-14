@@ -34,11 +34,11 @@ describe('Local model picker shared catalog', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(callbacks.onOpen).toHaveBeenCalledTimes(1);
   });
-  it.each([[false, false, 'Set up Jev to use Auto String'], [false, true, 'Jev key rejected. Update it in Puppeteer.']] as const)
-  ('blocks Auto String for missing/rejected key while normal models remain usable (%s %s)', async (ready, rejected, note) => {
+  it.each([[false, false, 'Set up Jev to use Auto Mode'], [false, true, 'Jev key rejected. Update it in Puppeteer.']] as const)
+  ('keeps Auto String choosable for a missing/rejected key and offers Jev settings (%s %s)', async (ready, rejected, note) => {
     const callbacks = setup(ready, rejected);
     await userEvent.click(screen.getByRole('button', { name: 'Local model' }));
-    expect(screen.getByRole('option', { name: /Auto String/ })).toBeDisabled();
+    expect(screen.getByRole('option', { name: /Auto String/ })).toBeEnabled();
     expect(screen.getByText(note)).toBeVisible();
     expect(screen.getByRole('option', { name: /Sol OpenAI/ })).toBeEnabled();
     await userEvent.click(screen.getByRole('button', { name: 'Jev settings' }));

@@ -1,18 +1,8 @@
 use super::*;
-use crate::local_rpc::auth_fixture::Fixture;
 use serde_json::json;
-fn ready() -> Fixture {
-    let f = Fixture::new(json!({}));
-    jev::select(&f.backend, "typesafe").unwrap();
-    jev::save_key_with(
-        &f.backend,
-        "fixture",
-        "typesafe",
-        "fixture-jev-key",
-        |_, _, _, _| Ok("verified"),
-    )
-    .unwrap();
-    f
+/// The group as Pi reads it back from the launch flag or `/kota-auto-route`.
+fn through_pi(group: &Group) -> Group {
+    serde_json::from_str::<Route>(&Route { group: group.clone(), manual: None }.launch_json()).unwrap().group
 }
 fn clamp(model: &ModelSelection, thinking: &str) -> LocalResult<ResolvedRecruit> {
     Ok(ResolvedRecruit {
@@ -38,38 +28,23 @@ fn all_nineteen_threshold_steps_roundtrip_without_changing_the_default() {
         assert!(valid_threshold(threshold));
         let group = Group { threshold, ..fixture_group() };
         group.validate().unwrap();
-        assert_eq!(serde_json::from_str::<Group>(&group.launch_json()).unwrap(), group);
+        assert_eq!(through_pi(&group), group);
         let yaml = serde_yaml::to_string(&ShellGroup::from(&group)).unwrap();
         assert_eq!(serde_yaml::from_str::<ShellGroup>(&yaml).unwrap().group(), group);
     }
 }
 #[test]
-fn release_requires_two_models_and_a_ready_jev_channel() {
-    let f = Fixture::new(json!({}));
+fn release_requires_two_valid_models_and_never_a_jev_key() {
+    // No Jev store exists here: without Jev the agent stays on one model, so saving and starting pass.
     let group = fixture_group();
     let one = Group {
         models: group.models[..1].to_vec(),
         ..group.clone()
     };
     for invalid in [None, Some(&one)] {
-        assert_eq!(
-            gate(&f.backend.owned, invalid).unwrap_err().code,
-            "auto_route_models_required"
-        );
+        assert_eq!(gate(invalid).unwrap_err().code, "auto_route_models_required");
     }
-    assert_eq!(
-        gate(&f.backend.owned, Some(&group)).unwrap_err().code,
-        "jev_key_required"
-    );
-    jev::save_key_with(
-        &f.backend,
-        "r",
-        "openrouter",
-        "fixture-jev-key",
-        |_, _, _, _| Ok("verified"),
-    )
-    .unwrap();
-    let resolved = resolved(&f.backend.owned, Some(&group)).unwrap();
+    let resolved = resolved(Some(&group)).unwrap();
     assert_eq!(
         (
             resolved.model_arg.as_str(),
@@ -78,19 +53,50 @@ fn release_requires_two_models_and_a_ready_jev_channel() {
         ),
         ("kota/auto", "off", Some(&group))
     );
-    jev::mark_rejected(
-        &f.backend.owned,
-        &jev::current(&f.backend.owned).unwrap().unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        gate(&f.backend.owned, Some(&group)).unwrap_err().code,
-        "jev_key_rejected"
-    );
+}
+#[test]
+fn a_manual_choice_follows_its_model_through_renumbering_and_effort_edits() {
+    let mut group = fixture_group();
+    group.models.push(RouteModel { id: "model-3".into(), model_id: "plain".into(), thinking_level: "high".into(), ..group.models[0].clone() });
+    // fable/reason off, fable/plain off, fable/plain high
+    let plain_high = ShellManual::of(&group, "model-3").unwrap();
+    assert_eq!(plain_high, ShellManual { model: "fable/plain".into(), effort: "high".into() });
+    assert_eq!(plain_high.resolve(&group).as_deref(), Some("model-3"));
+    // The editor renumbers cards: the choice keeps its model, not its number.
+    let mut reordered = group.clone();
+    reordered.models.reverse();
+    for (i, m) in reordered.models.iter_mut().enumerate() { m.id = format!("model-{}", i + 1); }
+    assert_eq!(plain_high.resolve(&reordered).as_deref(), Some("model-1"));
+    // An effort edit keeps the choice while one card of that model is left; two leave it ambiguous.
+    let reason = ShellManual { model: "fable/reason".into(), effort: "max".into() };
+    assert_eq!(reason.resolve(&group).as_deref(), Some("model-1"));
+    assert_eq!(ShellManual { model: "fable/plain".into(), effort: "max".into() }.resolve(&group), None);
+    assert_eq!(ShellManual { model: "fable/gone".into(), effort: "off".into() }.resolve(&group), None);
+    assert_eq!(ShellManual { model: "no-slash".into(), effort: "off".into() }.resolve(&group), None);
+    // A save stores exactly the card used, drops a choice nothing matches, and writes nothing when unchanged.
+    assert_eq!(settle_manual(&group, None, Some(&reason)), (Some("model-1".into()), Some(Some(ShellManual::of(&group, "model-1").unwrap()))));
+    let gone = ShellManual { model: "fable/gone".into(), effort: "off".into() };
+    assert_eq!(settle_manual(&group, None, Some(&gone)), (None, Some(None)));
+    assert_eq!(settle_manual(&group, None, Some(&plain_high)), (Some("model-3".into()), None));
+    assert_eq!(settle_manual(&group, None, None), (None, None));
+    assert_eq!(settle_manual(&group, Some(None), Some(&plain_high)), (None, Some(None)));
+    // `manual` in a set_model request: absent keeps, null is Auto, a card of the group saves it.
+    assert_eq!(requested_manual(&json!({}), &group).unwrap(), None);
+    assert_eq!(requested_manual(&json!({"manual":null}), &group).unwrap(), Some(None));
+    assert_eq!(requested_manual(&json!({"manual":"model-3"}), &group).unwrap(), Some(Some(plain_high)));
+    for bad in [json!({"manual":"model-4"}), json!({"manual":3})] {
+        assert_eq!(requested_manual(&bad, &group).unwrap_err().code, "auto_route_invalid");
+    }
+    // Pi receives the group and the card in one payload, and only a card of that group.
+    let route = Route { group: group.clone(), manual: Some("model-2".into()) };
+    route.validate().unwrap();
+    assert_eq!(serde_json::to_value(&route).unwrap()["manual"], "model-2");
+    assert!(!Route { manual: None, ..route.clone() }.launch_json().contains("manual"));
+    assert_eq!(Route { manual: Some("model-4".into()), ..route.clone() }.validate().unwrap_err().code, "auto_route_invalid");
+    assert!(serde_json::from_value::<Route>(json!({"group":group,"extra":1})).is_err());
 }
 #[test]
 fn validation_is_whole_and_unicode_bounded() {
-    let f = ready();
     let base = fixture_group();
     for (field, value, code) in [
         ("providerId", "kota", "model_not_found"),
@@ -103,7 +109,7 @@ fn validation_is_whole_and_unicode_bounded() {
         let mut json = serde_json::to_value(&base).unwrap();
         json["models"][0][field] = value.into();
         let bad: Group = serde_json::from_value(json).unwrap();
-        assert_eq!(gate(&f.backend.owned, Some(&bad)).unwrap_err().code, code);
+        assert_eq!(gate(Some(&bad)).unwrap_err().code, code);
     }
     for threshold in [-0.05, 0.0, 0.025, 0.049, 0.051, 0.49, 0.86, 0.951, 1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert_eq!(
@@ -154,7 +160,7 @@ fn six_models_and_the_sixth_default_roundtrip_but_seven_are_rejected() {
     group.default_model = "model-6".into();
     group.validate().unwrap();
     assert_eq!(
-        serde_json::from_str::<Group>(&group.launch_json()).unwrap(),
+        through_pi(&group),
         group
     );
     let yaml = serde_yaml::to_string(&ShellGroup::from(&group)).unwrap();
@@ -242,7 +248,7 @@ fn shell_roundtrips_native_ids_threshold_default_and_verbatim_intent() {
         group
     );
     assert_eq!(
-        serde_json::from_str::<Group>(&group.launch_json()).unwrap(),
+        through_pi(&group),
         group
     );
     let old: ShellGroup = serde_yaml::from_str("serious:\n  model: no-slash\n").unwrap();

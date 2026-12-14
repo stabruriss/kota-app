@@ -49,9 +49,9 @@ function fixture(name: string, historyA = messages('A')) {
   const props: ComponentProps<typeof Stage> = {
     sceneKey: 'conversation', liveAgents: new Set(), tableSlots: ['alice', 'bob'],
     targetAgent: null, onOpenAgent: vi.fn(), centerpiece: 'fire',
-    roomColor: '#2b2c2f', deskColor: '#6d5241', roomTheme: 'classic', deskTheme: 'warm',
-    onChangeCenter: vi.fn(), onChangeRoom: vi.fn(), onChangeDesk: vi.fn(),
-    onChangeRoomTheme: vi.fn(), onChangeDeskTheme: vi.fn(),
+    roomTheme: 'classic',
+    onChangeCenter: vi.fn(),
+    onChangeRoomTheme: vi.fn(),
     projectRoot: a, groupChatOpen: true,
   };
   const view = render(<Stage {...props} />);

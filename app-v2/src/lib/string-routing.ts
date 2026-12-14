@@ -40,6 +40,8 @@ export interface StringModelCard {
 }
 export interface StringRoutingDraft { cards: StringModelCard[]; defaultKey: string; threshold: number }
 export const AUTO_ROUTE_MODEL = 'kota/auto';
+/** Auto String without Jev: Auto stays off and the agent uses one model. */
+export const AUTO_STRING_NO_JEV_COPY = 'Set up Jev to use Auto Mode';
 export const STRING_DEFAULT_INTENTS = [
   'Complex work where quality matters, decisions, or work where a mistake is costly.',
   'Light work or simple lookups.',
@@ -111,8 +113,6 @@ export function stringErrorText(error: unknown): string {
     case 'local_config_changed': return 'Settings changed outside this editor. Reload before saving.';
     case 'auto_route_models_required': return STRING_INCOMPLETE_COPY;
     case 'auto_route_invalid': return 'Auto String settings are incomplete or invalid.';
-    case 'jev_key_required': return 'Set up Jev to use Auto String';
-    case 'jev_key_rejected': return 'Jev key rejected. Update it in Puppeteer.';
     case 'provider_not_signed_in': return 'This provider is not signed in. Sign in or choose another model.';
     case 'credential_invalid': return 'This provider needs to sign in again.';
     case 'model_not_found': return 'This model is unavailable. Choose another model.';

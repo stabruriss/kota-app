@@ -3,7 +3,6 @@ import { listWorkspaceProjects, listProjectAgentIdentities, loadProjectAgentDeta
 import { isStringAgent, saveAgentString } from '../lib/puppeteer-projects';
 import { useDanceSettings, type DanceAgent } from '../lib/dance-settings';
 import { useTavernLocal } from '../lib/tavern-local';
-import { useJevSettings } from '../lib/jev';
 import { stringDraftToGroup, stringGroupToDraft, stringErrorText, type StringRoutingDraft } from '../lib/string-routing';
 import { StringRoutingEditor } from './StringRoutingEditor';
 import { HeroAvatarArt } from './HeroAvatarPicker';
@@ -27,7 +26,7 @@ export function PuppeteerTavernConfig({ jevFocusRequest = 0 }: { jevFocusRequest
   const [editing, setEditing] = useState<{ row: ProjectRow; agent: ProjectAgentDetail; draft: StringRoutingDraft } | null>(null);
   const [busy, setBusy] = useState(false); const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const local = useTavernLocal(!!editing); const jev = useJevSettings(!!editing);
+  const local = useTavernLocal(!!editing);
   useEffect(() => {
     if (tab === 'memory') return;
     let active = true; setLoading(true); setFailed(false);
@@ -115,7 +114,7 @@ export function PuppeteerTavernConfig({ jevFocusRequest = 0 }: { jevFocusRequest
       applySource={{ projectRoot: editing.row.project.localRoot, agentId: editing.agent.agentId }} onApplied={accept}
       ruleFile={{ projectRoot: editing.row.project.localRoot, kind: 'string', agentId: editing.agent.agentId }}
       ruleFileDirty={JSON.stringify(stringDraftToGroup(editing.draft)) !== JSON.stringify(editing.agent.autoRoute)} onRuleFilePrepared={refreshCopiedFile}
-      error={error || (jev.loading ? 'Checking Jev…' : jev.failed ? 'Jev settings unavailable. Retry in Puppeteer.' : !jev.settings?.ready ? 'Set up Jev to use Auto String' : null)} enabled={!!jev.settings?.ready}
+      error={error} enabled
       onChange={draft => setEditing(previous => previous ? { ...previous, draft } : previous)} onCatalogOpen={() => void local.openModels()} onClose={close} onConfirm={() => void save()}
       extraAction={error && <button type="button" className="local-model-text" disabled={busy} onClick={() => void openEditor(editing.row, editing.agent)}>Reload</button>} />}
   </div>;

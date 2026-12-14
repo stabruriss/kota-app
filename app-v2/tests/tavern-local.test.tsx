@@ -236,15 +236,15 @@ it('a catalog read failure keeps Ready, with a separate model refresh action', a
   expect(within(authNote()).queryByRole('button', { name: /Sign in/ })).not.toBeInTheDocument();
 });
 
-it.each(['none', 'rejected'] as const)('keeps Auto String disabled with a %s key and opens Puppeteer without saving staged SHELL', async status => {
+it.each(['none', 'rejected'] as const)('keeps Auto String choosable with a %s key and opens Puppeteer without saving staged SHELL', async status => {
   ipc.handlers.set('local_rpc_jev_read', () => ({schema:1, provider:'openrouter', ready:false, keys:[{providerId:'openrouter',status}]}));
   await openHero();
   const [model] = await editShell();
   await userEvent.click(model);
-  expect(screen.getByRole('option', { name: /^Auto String/ })).toBeDisabled();
+  expect(screen.getByRole('option', { name: /^Auto String/ })).toBeEnabled();
   expect(screen.getByRole('option', { name: /Sol One OpenAI Codex/ })).toBeEnabled();
   expect(screen.queryByText('Coming later')).not.toBeInTheDocument();
-  expect(screen.getByText(status === 'rejected' ? 'Jev key rejected. Update it in Puppeteer.' : 'Set up Jev to use Auto String')).toBeVisible();
+  expect(screen.getByText(status === 'rejected' ? 'Jev key rejected. Update it in Puppeteer.' : 'Set up Jev to use Auto Mode')).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: 'Jev settings' }));
   await waitFor(() => expect(document.activeElement?.id).toBe('puppeteer-jev'));
   expect(screen.getByRole('button', { name: 'Hero' })).toHaveClass('active');

@@ -59,6 +59,8 @@ pub(crate) struct SavedModel {
     pub thinking: String,
     /// The agent's Auto Route group stays saved while a concrete model is selected.
     pub auto_route: Option<super::auto_route::Group>,
+    /// The agent's manual String choice; every input uses it while Auto is off.
+    pub manual: Option<super::auto_route::ShellManual>,
 }
 impl SavedModel {
     pub fn read(cwd: &Path) -> LocalResult<Self> {
@@ -69,26 +71,35 @@ impl SavedModel {
             return Err(LocalError::new("local_provider_changed"));
         }
         let thinking = models::saved_thinking(shell.effort.as_deref()).to_owned();
-        Ok(Self { path, before, model: shell.model, thinking, auto_route: shell.auto_route.filter(|p| !p.is_empty()).map(|p| p.group()) })
+        Ok(Self { path, before, model: shell.model, thinking, auto_route: shell.auto_route.filter(|p| !p.is_empty()).map(|p| p.group()),
+            manual: shell.auto_route_manual })
+    }
+    /// The card the saved manual choice names in the saved group, if it still matches one.
+    pub fn manual_id(&self) -> Option<String> {
+        self.auto_route.as_ref().and_then(|group| super::auto_route::manual_for(group, None, self.manual.as_ref()))
     }
     pub fn check(&self, backend: &Backend) -> LocalResult<()> {
         let model = models::selected_model(self.model.as_deref())?;
-        if super::auto_route::is_auto(&model) { return super::auto_route::gate(&backend.owned, self.auto_route.as_ref()).map(|_| ()); }
+        if super::auto_route::is_auto(&model) { return super::auto_route::gate(self.auto_route.as_ref()).map(|_| ()); }
         models::resolve_model(backend, &model, &self.thinking).map(|_| ())
     }
     /// Caller holds the same metadata lock as startup/online configuration.
     /// Compare before replacing so concurrent saved changes are never lost.
-    /// A `None` pair leaves the saved one in place (a concrete model keeps it for later).
-    pub fn save(&self, model: &str, thinking: &str, auto_route: Option<&super::auto_route::Group>) -> LocalResult<String> {
-        save_model(&self.path, &self.before, Some(model), Some(thinking), auto_route, false)
+    /// A `None` pair leaves the saved one in place (a concrete model keeps it for later), and a
+    /// `None` manual leaves the saved choice in place.
+    pub fn save(&self, model: &str, thinking: &str, auto_route: Option<&super::auto_route::Group>,
+        manual: Option<Option<&super::auto_route::ShellManual>>) -> LocalResult<String> {
+        save_model(&self.path, &self.before, Some(model), Some(thinking), auto_route, manual, false)
     }
 }
 
 /// Shared by the online owner and offline set_model; neither writes a profile. A `Some` pair
-/// replaces the saved `auto-route` block; `None` never removes it. Detail also updates
+/// replaces the saved `auto-route` block; `None` never removes it. `manual`: `None` keeps the
+/// saved `auto-route-manual`, `Some(None)` removes it (Auto), `Some(Some)` replaces it. Detail also updates
 /// its launch args here, avoiding a second selection write in the identity worker.
 /// Ordinary Workbench/startup/offline controls keep their existing args behavior.
-pub(crate) fn save_model(path: &Path, before: &str, model: Option<&str>, thinking: Option<&str>, auto_route: Option<&super::auto_route::Group>, detail: bool) -> LocalResult<String> {
+pub(crate) fn save_model(path: &Path, before: &str, model: Option<&str>, thinking: Option<&str>, auto_route: Option<&super::auto_route::Group>,
+    manual: Option<Option<&super::auto_route::ShellManual>>, detail: bool) -> LocalResult<String> {
         if fs::read_to_string(path).map_err(|_| LocalError::new("local_config_read_failed"))? != before {
             return Err(LocalError::new("local_config_changed"));
         }
@@ -99,6 +110,12 @@ pub(crate) fn save_model(path: &Path, before: &str, model: Option<&str>, thinkin
         if let Some(pair) = auto_route {
             crate::yaml_set_value(&mut mapping, "auto-route", &super::auto_route::ShellGroup::from(pair))
                 .map_err(|_| LocalError::new("local_config_write_failed"))?;
+        }
+        match manual {
+            Some(Some(choice)) => crate::yaml_set_value(&mut mapping, "auto-route-manual", choice)
+                .map_err(|_| LocalError::new("local_config_write_failed"))?,
+            Some(None) => crate::yaml_remove(&mut mapping, "auto-route-manual"),
+            None => {}
         }
         let mut text = serde_yaml::to_string(&mapping).map_err(|_| LocalError::new("local_config_write_failed"))?;
         let mut shell = crate::parse_shell_yaml(&text).map_err(|_| LocalError::new("local_config_invalid"))?;
@@ -156,7 +173,7 @@ mod tests {
         assert_eq!(fs::read(cwd.join("SHELL.yaml")).unwrap(), before);
         f.store(json!({"other":{"type":"api_key","key":"fake-owned"}}));
         let resolved = models::resolve_model(&f.backend, &model, &saved.thinking).unwrap();
-        saved.save(&resolved.model_arg, &resolved.thinking_level, None).unwrap();
+        saved.save(&resolved.model_arg, &resolved.thinking_level, None, None).unwrap();
         let yaml: serde_yaml::Value = serde_yaml::from_str(&fs::read_to_string(cwd.join("SHELL.yaml")).unwrap()).unwrap();
         assert_eq!(yaml["model"].as_str(), Some("other/other-model"));
         assert_eq!(yaml["effort"].as_str(), Some("off"));
@@ -175,21 +192,19 @@ mod tests {
         one.models[0].provider_id = "openrouter".into(); one.models[0].model_id = "anthropic/claude:beta".into();
         assert_eq!(SavedModel::read(&cwd).unwrap().auto_route, None);
         for pair in [&both, &one] {
-            SavedModel::read(&cwd).unwrap().save("kota/auto", "off", Some(pair)).unwrap();
+            SavedModel::read(&cwd).unwrap().save("kota/auto", "off", Some(pair), None).unwrap();
             assert!(fs::read_to_string(cwd.join("SHELL.yaml")).unwrap().starts_with(crate::puppeteer_setup::STRING_COMMENTS));
             let saved = SavedModel::read(&cwd).unwrap();
             assert_eq!((saved.model.as_deref(), saved.thinking.as_str(), saved.auto_route.as_ref()), (Some("kota/auto"), "off", Some(pair)));
         }
-        // The release condition needs a ready Jev channel; no Pi helper runs for kota/auto.
-        assert_eq!(SavedModel::read(&cwd).unwrap().check(&f.backend).unwrap_err().code, "jev_key_required");
-        crate::local_rpc::jev::save_key_with(&f.backend, "r", "openrouter", "fixture-jev-key", |_, _, _, _| Ok("verified")).unwrap();
+        // The release condition needs no Jev key (there is none here), and no Pi helper runs for kota/auto.
         SavedModel::read(&cwd).unwrap().check(&f.backend).unwrap();
         assert!(f.events().is_empty(), "the Auto Route check never starts a Pi helper");
         // A concrete model keeps the pair; switching back brings it out unchanged.
-        SavedModel::read(&cwd).unwrap().save("fable/reason", "high", None).unwrap();
+        SavedModel::read(&cwd).unwrap().save("fable/reason", "high", None, None).unwrap();
         let concrete = SavedModel::read(&cwd).unwrap();
         assert_eq!((concrete.model.as_deref(), concrete.auto_route.as_ref()), (Some("fable/reason"), Some(&one)));
-        concrete.save("kota/auto", "off", concrete.auto_route.as_ref()).unwrap();
+        concrete.save("kota/auto", "off", concrete.auto_route.as_ref(), None).unwrap();
         assert_eq!(SavedModel::read(&cwd).unwrap().auto_route, Some(one.clone()));
         let yaml: serde_yaml::Value = serde_yaml::from_str(&fs::read_to_string(cwd.join("SHELL.yaml")).unwrap()).unwrap();
         assert_eq!(yaml["auto-route"]["models"][1]["model"].as_str(), Some("fable/plain"));
@@ -204,7 +219,7 @@ mod tests {
         let cwd = shell(&f); let path = cwd.join("SHELL.yaml");
         let before = format!("{}auto-route: {{threshold: 0.85, default-model: model-1, models: []}}\n", fs::read_to_string(&path).unwrap());
         fs::write(&path, before).unwrap();
-        SavedModel::read(&cwd).unwrap().save("fable/plain", "off", None).unwrap();
+        SavedModel::read(&cwd).unwrap().save("fable/plain", "off", None, None).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.starts_with(crate::puppeteer_setup::STRING_COMMENTS));
         let parsed = crate::parse_shell_yaml(&text).unwrap();
@@ -223,7 +238,7 @@ mod tests {
         let saved = SavedModel::read(&cwd).unwrap();
         fs::write(cwd.join("SHELL.yaml"), "provider: pi\nmodel: terminal-only\neffort: high\n").unwrap();
         let before = fs::read(cwd.join("SHELL.yaml")).unwrap();
-        assert_eq!(saved.save("other/other-model", "off", None).unwrap_err().code, "local_config_changed");
+        assert_eq!(saved.save("other/other-model", "off", None, None).unwrap_err().code, "local_config_changed");
         assert_eq!(SavedModel::read(&cwd).err().unwrap().code, "local_provider_changed");
         assert_eq!(fs::read(cwd.join("SHELL.yaml")).unwrap(), before);
     }

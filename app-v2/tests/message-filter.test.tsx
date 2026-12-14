@@ -36,9 +36,9 @@ function preview(projectRoot: string, open = true) {
     sceneKey="conversation" liveAgents={new Set()} tableSlots={['alice', 'bob']} shortcutAgentsOrdered={['alice', 'bob']}
     targetAgent="alice" chatFilterTargetAgents={['alice']} groupChatOpen={open}
     projectRoot={projectRoot} onOpenAgent={vi.fn()} onToggleGroupChat={vi.fn()}
-    centerpiece="fire" roomColor="#2b2c2f" deskColor="#6d5241" roomTheme="classic" deskTheme="warm"
-    onChangeCenter={vi.fn()} onChangeRoom={vi.fn()} onChangeDesk={vi.fn()}
-    onChangeRoomTheme={vi.fn()} onChangeDeskTheme={vi.fn()}
+    centerpiece="fire" roomTheme="classic"
+    onChangeCenter={vi.fn()}
+    onChangeRoomTheme={vi.fn()}
   />;
 }
 

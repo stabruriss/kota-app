@@ -3227,8 +3227,14 @@ export function RightColumn({
     : githubNeedsInitialPush
       ? 'Initial push to GitHub'
       : `Push ${githubChangeCount} changes to GitHub`;
-  // Two actions share one row and use their short labels.
-  const bartenderPair = (roomChangeCount > 0 || canPull) && canPush;
+  // The project's GitHub account and its sign-in state, from the connection status already read above.
+  const connection = githubConnection.status;
+  const bartenderAccount = connection?.kind === 'github'
+    ? {
+      name: connection.accountState !== 'unbound' && connection.accountLogin ? connection.accountLogin : 'local',
+      lamp: connection.accountState === 'ok' ? 'on' : connection.accountState === 'needs_login' ? 'expired' : 'off',
+    }
+    : { name: 'local', lamp: 'off' };
   const bartenderTodo = roomChangeCount > 0 ? syncButtonLabel : canPull ? pullButtonLabel : canPush ? pushButtonLabel : null;
   const conflictBlockerText = conflictBlocker
     ? `${conflictBlocker.agentName} resolving`
@@ -3883,12 +3889,11 @@ export function RightColumn({
                       type="button"
                       className={`bartender-action sync ${activeBusyAction === 'sync' ? 'running' : ''}`}
                       disabled={activeBusyAction !== null}
-                      title={activeBusyAction === 'sync' && activeSyncProgress ? activeSyncProgress.message : bartenderPair ? syncButtonLabel : undefined}
-                      aria-label={syncButtonLabel}
+                      title={activeBusyAction === 'sync' && activeSyncProgress ? activeSyncProgress.message : undefined}
                       onClick={() => void runSync('manual')}
                     >
                       {activeBusyAction === 'sync' && <span className="bartender-action-spinner" aria-hidden />}
-                      <span className="bartender-action-label">{bartenderPair && activeBusyAction !== 'sync' ? `Sync ${roomChangeCount}` : syncButtonLabel}</span>
+                      {syncButtonLabel}
                     </button>
                     {hasUpstreamBehind && (
                       <span
@@ -3909,12 +3914,10 @@ export function RightColumn({
                     exit={{ opacity: 0, y: -4, height: 0 }}
                     transition={{ duration: 0.18, ease: 'easeOut' }}
                     disabled={activeBusyAction !== null}
-                    title={bartenderPair ? pullButtonLabel : undefined}
-                    aria-label={pullButtonLabel}
                     onClick={() => void runPull()}
                   >
                     {activeBusyAction === 'pull' && <span className="bartender-action-spinner" aria-hidden />}
-                    <span className="bartender-action-label">{bartenderPair && activeBusyAction !== 'pull' ? `Pull ${githubBehindCount}` : pullButtonLabel}</span>
+                    {pullButtonLabel}
                   </motion.button>
                 )}
                 {canPush && !conflictBlocker && (
@@ -3927,14 +3930,11 @@ export function RightColumn({
                     exit={{ opacity: 0, y: -4, height: 0 }}
                     transition={{ duration: 0.18, ease: 'easeOut' }}
                     disabled={activeBusyAction !== null || hasUpstreamBehind}
-                    title={hasUpstreamBehind ? 'Pull from GitHub first' : bartenderPair ? pushButtonLabel : undefined}
-                    aria-label={pushButtonLabel}
+                    title={hasUpstreamBehind ? 'Pull from GitHub first' : undefined}
                     onClick={() => void runPush()}
                   >
                     {activeBusyAction === 'push' && <span className="bartender-action-spinner" aria-hidden />}
-                    <span className="bartender-action-label">
-                      {!bartenderPair || activeBusyAction === 'push' ? pushButtonLabel : githubNeedsInitialPush ? 'Initial push' : `Push ${githubChangeCount}`}
-                    </span>
+                    {pushButtonLabel}
                   </motion.button>
                 )}
               </AnimatePresence>
@@ -3981,6 +3981,12 @@ export function RightColumn({
                 </div>
               )}
             </div>
+            {githubConnection.status && (
+              <span className="bartender-account" data-login={bartenderAccount.lamp}>
+                <i className="bartender-account-lamp" aria-hidden />
+                <span className="bartender-account-name">{bartenderAccount.name}</span>
+              </span>
+            )}
           </div>
         </RailCard>
           {HOT_MEMORY_TEASER_ENABLED && (
@@ -4029,7 +4035,19 @@ export function RightColumn({
                 {emberDraftCount > 0 && <span><b>{emberDraftCount}</b> Drafts</span>}
               </span>
             </div>
-            {emberMessage && <div className="ember-status" title={emberMessage}>{emberMessage}</div>}
+            {emberMessage ? <div className="ember-status" title={emberMessage}>{emberMessage}</div> : (
+              <button
+                type="button"
+                className="ember-bbs-action"
+                onKeyDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  openNewEmberEditor('scheduled');
+                }}
+              >
+                New timer
+              </button>
+            )}
           </section>
         </RailCard>
         {danceController && <RailCard id="dance" label="Puppeteer">

@@ -221,6 +221,9 @@
 .local-model-warning {
   color: var(--terra-hi);
 }
+.local-model-note {
+  color: var(--text-3);
+}
 .local-model-dialog :is(button,input,select,textarea):focus-visible {
   outline: 2px solid var(--brass-bright);
   outline-offset: 2px;

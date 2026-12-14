@@ -99,13 +99,14 @@ it('applies a complete group serially across projects, keeps partial successes a
   await waitFor(() => expect(screen.getByRole('button', { name: 'Apply to' })).toBeEnabled());
   await userEvent.click(screen.getByRole('button', { name: 'Apply to' }));
   const apply = screen.getByRole('dialog', { name: 'Apply Auto String settings' });
-  const boxes = await within(apply).findAllByRole('checkbox'); expect(boxes).toHaveLength(2);
-  await userEvent.click(boxes[0]); await userEvent.click(boxes[1]); await userEvent.click(within(apply).getByRole('button', { name: 'Apply' }));
+  await userEvent.click(await within(apply).findByRole('checkbox', { name: 'Select all' }));
+  await userEvent.click(within(apply).getByRole('button', { name: 'Apply' }));
   await waitFor(() => expect(client.saveProjectAgentDetail).toHaveBeenCalledOnce());
   expect(within(apply).getByRole('button', { name: 'Applying…' })).toBeDisabled();
   await act(async () => { finish(agent('Babbage')); });
   await waitFor(() => expect(within(apply).getByRole('status')).toHaveTextContent('1 applied. 1 failed.'));
-  expect(boxes[0]).not.toBeChecked(); expect(boxes[1]).toBeChecked();
+  expect(within(apply).getByRole('checkbox', { name: /Babbage/ })).not.toBeChecked();
+  expect(within(apply).getByRole('checkbox', { name: /Copper/ })).toBeChecked();
   expect(client.saveProjectAgentDetail).toHaveBeenNthCalledWith(2, expect.objectContaining({ projectRoot: '/two', agentId: 'Copper', autoRoute: group }));
   expect(screen.queryByText('DO_NOT_RENDER')).not.toBeInTheDocument();
   await userEvent.keyboard('{Escape}');
@@ -144,7 +145,7 @@ it('does not list or inspect archived projects in either tab or the Apply target
   await userEvent.click(screen.getByRole('button', { name: 'Edit Auto String for Ada in mock/One' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Apply to' })).toBeEnabled());
   await userEvent.click(screen.getByRole('button', { name: 'Apply to' }));
-  expect(await within(screen.getByRole('dialog', { name: 'Apply Auto String settings' })).findAllByRole('checkbox')).toHaveLength(2);
+  expect(await within(screen.getByRole('dialog', { name: 'Apply Auto String settings' })).findAllByRole('checkbox')).toHaveLength(3);
   await userEvent.keyboard('{Escape}{Escape}');
   await userEvent.click(screen.getByRole('tab', { name: 'Dance' }));
   await screen.findByRole('region', { name: 'Puppeteer Dance · mock/One' });

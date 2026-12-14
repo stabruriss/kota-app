@@ -38,13 +38,23 @@
 .string-template-small-card .kota-confirm-actions { margin-top: 24px; }
 
 .string-editor-status { flex: 1; min-width: 0; }
+.string-apply-selection { display: flex; align-items: center; justify-content: space-between; flex: none; min-height: 40px; margin-inline: 18px; padding: 0 2px 0 10px; border-bottom: 1px solid var(--border); font: 11px var(--font-sans); }
+.string-apply-selection label { display: inline-flex; align-items: center; gap: 10px; min-height: 32px; font-weight: 600; }
+.string-apply-selection span { color: var(--text-2); font-variant-numeric: tabular-nums; }
 .string-apply-list { padding: 18px; overflow: auto; overscroll-behavior: contain; min-height: 0; }
 .string-apply-list fieldset { border: 0; padding: 0; margin: 0 0 18px; }
+.string-apply-list fieldset:last-child, .string-apply-list fieldset:last-child label:last-child { margin-bottom: 0; }
 .string-apply-list legend { color: var(--text-3); font: 11px var(--font-sans); margin-bottom: 9px; }
 .string-apply-list label { display: flex; align-items: center; gap: 10px; padding: 9px; margin: 6px 0; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-base); font: 11px var(--font-sans); }
-.string-apply-list input { accent-color: var(--terra-hi); }
+.string-apply-selection input, .string-apply-list input { accent-color: var(--terra-hi); }
+:is(.string-apply-selection,.string-apply-list) :is(input:enabled,label:has(input:enabled)) { cursor: pointer; }
 .string-apply-list small { margin-left: auto; color: var(--text-3); }
 .string-apply-avatar { width: 27px; height: 27px; flex-shrink: 0; }
+.string-apply-actions { display: flex; align-items: center; gap: 20px; flex: none; }
+.string-apply-mode { gap: 13px; }
+.string-apply-mode:enabled { cursor: pointer; }
+.string-apply-mode>span:last-child { width: 18px; }
+.string-apply-actions .string-ok:disabled { opacity: .6; cursor: default; }
 @media(max-width:680px) {
  .local-model-dialog-foot:has(.template-editor-actions) { flex-wrap: wrap; gap: 10px; }
  .local-model-dialog-foot>.string-editor-status { flex: 1 0 100%; }

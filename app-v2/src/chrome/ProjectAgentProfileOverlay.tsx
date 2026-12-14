@@ -216,7 +216,7 @@ export function ProjectAgentProfileOverlay({
     : `${localModels.length} ${localModels.length === 1 ? 'model' : 'models'} from signed-in providers` : detail
     ? projectAgentModelCatalogStatus(providerStatus?.modelOptions?.length ?? 0, modelCacheEntry) : '';
   const modelRefreshing = editingLocal ? local.catalog.loading : !!detail && modelRefreshBusy === provider;
-  const localSelectionReady = automatic ? stringValid && !!jev.settings?.ready && !jev.loading && !jev.failed
+  const localSelectionReady = automatic ? stringValid
     && !!autoRoute && stringDraftComplete(stringGroupToDraft(autoRoute))
     : !local.catalog.loading && !local.catalog.failed
       && localModels.some(option => option.id === model.trim()) && !!localModel?.thinkingLevels.includes(effort);

@@ -16,6 +16,9 @@
 .composer-model-small:hover,.composer-model-small[aria-expanded=true] { color:var(--text-2); }
 .composer-model-small:disabled { opacity:.45; }
 .composer-auto-on { color:#a8c5a7; font:600 9px/1.6 var(--font-mono); letter-spacing:.4px; text-shadow:0 0 4px #a7d0a766,0 0 10px #78af6644; }
+.composer-model-big .local-model-note { display:none; }
+.composer-fan-item.needs-jev .composer-fan-short { color:var(--text-3); border-style:dashed; }
+.composer-fan-item.needs-jev .composer-auto-on { color:var(--text-3); text-shadow:none; }
 .composer-model-error,.composer-model-big .local-model-warning { font:10px/1.5 var(--font-mono); color:var(--text-3); overflow-wrap:anywhere; }
 .composer-model-error { flex-basis:100%; }
 .composer-route-fan { position:fixed; z-index:7000; pointer-events:none; overflow:visible; }

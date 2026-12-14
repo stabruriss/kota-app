@@ -1988,6 +1988,7 @@ export interface ProjectAgentIdentityListing {
 export interface ProjectAgentSaveRequest extends ProjectAgentRequest {
   shellRevision?: string;
   autoRoute?: AutoRouteGroup | null;
+  enableAutoString?: boolean;
   provider?: string;
   displayName: string;
   nameFields?: ProjectAgentNameFieldsPayload | null;

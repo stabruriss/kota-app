@@ -43,7 +43,9 @@ impl Drop for Execution {
         if self.armed { self.attempt.finish(Err(LocalError::new("local_start_failed"))); }
     }
 }
-pub(crate) struct Prepared { pub attempt: Arc<Attempt>, pub model: super::models::ResolvedRecruit, pub backend: super::auth::Backend }
+/// `manual`: the String card every input uses while Auto is off, matched in `model.auto_route`.
+pub(crate) struct Prepared { pub attempt: Arc<Attempt>, pub model: super::models::ResolvedRecruit, pub backend: super::auth::Backend,
+    pub manual: Option<String> }
 type Attempts = BTreeMap<(String, String), Arc<Attempt>>;
 fn attempts() -> &'static Mutex<Attempts> { static MAP: OnceLock<Mutex<Attempts>> = OnceLock::new(); MAP.get_or_init(Default::default) }
 fn now() -> String { chrono::Utc::now().to_rfc3339() }

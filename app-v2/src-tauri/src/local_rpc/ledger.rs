@@ -347,6 +347,17 @@ sys.exit(1)
         assert!(failures.is_empty(), "{} lock failures in 512 close/reopen cycles: {failures:?}", failures.len());
     }
     #[test]
+    fn a_ledger_written_by_an_older_composer_with_a_route_model_still_opens() {
+        let path = temp();
+        let mut old = fixture("input-routed");
+        old.details.route_model = Some("model-2".into());
+        Ledger::open(&path).unwrap().hold("session-a", old.clone()).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("\"routeModel\":\"model-2\""));
+        let ledger = Ledger::open(&path).unwrap();
+        assert_eq!(ledger.get("session-a", &old.kota_id).unwrap().injection, old);
+        drop(ledger); std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+    #[test]
     fn disk_recovery_covers_late_ack_and_consumed_but_not_saved() {
         let path = temp();
         let a = fixture("input-a"); let b = fixture("input-b");
