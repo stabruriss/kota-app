@@ -87,6 +87,16 @@ impl AgentCli {
             AgentCli::Kimi => "kimi",
         }
     }
+
+    /// The name in the status files of the harnesses that report through hooks.
+    fn hook_name(self) -> Option<&'static str> {
+        match self {
+            AgentCli::Claude => Some("claude"),
+            AgentCli::Codex => Some("codex"),
+            AgentCli::Antigravity => Some("antigravity"),
+            AgentCli::Opencode | AgentCli::Pi | AgentCli::Kimi | AgentCli::KotaLocal => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -537,7 +547,7 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn shell_single_quote(value: &str) -> String {
+pub(crate) fn shell_single_quote(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('\'');
     for ch in value.chars() {
@@ -551,7 +561,7 @@ fn shell_single_quote(value: &str) -> String {
     out
 }
 
-fn toml_basic_string(value: &str) -> String {
+pub(crate) fn toml_basic_string(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
         match ch {
@@ -1448,7 +1458,7 @@ impl NativeSessionMarker {
 struct PreparedSubmit {
     input: String,
     metadata_cwd: PathBuf,
-    handoff: Option<crate::shell_switch::Handoff>,
+    notes: Option<crate::shell_switch::PromptNotes>,
     soul: Option<SoulDelivery>,
     native_before: Option<NativeSessionMarker>,
     clear_after_interrupt: bool,
@@ -1458,11 +1468,11 @@ type SoulDelivery = (Arc<crate::soul_push::service::Service>, crate::soul_push::
 
 impl PreparedSubmit {
     fn submitted(&self) {
-        if let Some(handoff) = &self.handoff {
-            if let Err(error) = crate::shell_switch::submitted(&self.metadata_cwd, handoff) {
+        if let Some(notes) = &self.notes {
+            if let Err(error) = crate::shell_switch::submitted(&self.metadata_cwd, notes) {
                 // The input has already been submitted. Returning Err here
                 // would make bus recovery deliver the original input again.
-                crate::kota_debug_log(&format!("[shell-switch] submitted handoff cleanup failed: {error}"));
+                crate::kota_debug_log(&format!("[shell-switch] submitted prompt note cleanup failed: {error}"));
             }
         }
     }
@@ -1478,6 +1488,7 @@ fn confirm_soul(app: &AppHandle, soul: Option<SoulDelivery>) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SubmitConfirmation {
     NativeLog,
+    Hook,
     Output,
     PtyWrite,
     None,
@@ -1491,6 +1502,7 @@ impl SubmitConfirmation {
     fn as_str(self) -> &'static str {
         match self {
             Self::NativeLog => "native-log",
+            Self::Hook => "hook",
             Self::Output => "output",
             Self::PtyWrite => "pty-write",
             Self::None => "none",
@@ -1840,7 +1852,7 @@ impl AgentTerminalPty {
             Some((_, delivery)) => with_envelope(&input, &delivery.choice.envelope),
             None => input,
         };
-        let (input, handoff) = crate::shell_switch::compose(&metadata_cwd, self.inner.cli, input, source)
+        let (input, notes) = crate::shell_switch::compose(&metadata_cwd, self.inner.cli, input, source)
             .map_err(|e| anyhow!(e))?;
         let native_before = self.native_session_marker();
         let clear_after_interrupt = self.inner.clear_next_submit.swap(false, Ordering::AcqRel);
@@ -1849,7 +1861,7 @@ impl AgentTerminalPty {
         } else {
             input
         };
-        Ok(PreparedSubmit { input, metadata_cwd, handoff, soul, native_before, clear_after_interrupt })
+        Ok(PreparedSubmit { input, metadata_cwd, notes, soul, native_before, clear_after_interrupt })
     }
 
     /// From the pasted body on: let the terminal settle, press Enter, confirm.
@@ -1879,17 +1891,19 @@ impl AgentTerminalPty {
 
         let mut enter_attempts = 1_u8;
         let first_enter_baseline = self.output_epoch();
+        let entered = Utc::now();
         write(prompt_submit_sequence(self.inner.cli))?;
         // Body and first Enter are both written: the host delivered the context.
         delivered();
         let mut submit_confirm = if self.inner.cli == AgentCli::Pi {
             SubmitConfirmation::PtyWrite
         } else {
-            self.wait_for_submit_confirmation(
+            let seen = self.wait_for_submit_confirmation(
                 native_before,
                 first_enter_baseline,
                 AGENT_PROMPT_SUBMIT_CONFIRM_WAIT,
-            )
+            );
+            self.or_hook(seen, entered)
         };
         let mut submit_confirm_ms = submit_confirm
             .is_confirmed()
@@ -1907,6 +1921,7 @@ impl AgentTerminalPty {
                 retry_baseline,
                 AGENT_PROMPT_SUBMIT_CONFIRM_WAIT,
             );
+            submit_confirm = self.or_hook(submit_confirm, entered);
             submit_confirm_ms = submit_confirm
                 .is_confirmed()
                 .then(|| started.elapsed().as_millis());
@@ -1993,6 +2008,20 @@ impl AgentTerminalPty {
             ),
             AgentCli::Codex | AgentCli::Antigravity | AgentCli::Opencode => None,
         }
+    }
+
+    /// One look, no wait: what the harness itself says it accepted since `entered` proves more than
+    /// terminal output. Nothing told leaves `seen` as it is.
+    fn or_hook(&self, seen: SubmitConfirmation, entered: chrono::DateTime<Utc>) -> SubmitConfirmation {
+        if seen != SubmitConfirmation::NativeLog && self.prompt_accepted_since(entered) {
+            SubmitConfirmation::Hook
+        } else {
+            seen
+        }
+    }
+
+    fn prompt_accepted_since(&self, entered: chrono::DateTime<Utc>) -> bool {
+        crate::harness_hooks::prompt_accepted_since(&self.inner.shared_dir, &self.inner.agent_id, entered)
     }
 
     fn wait_for_submit_confirmation(
@@ -2271,6 +2300,28 @@ impl AgentTerminalPty {
         Ok(())
     }
 
+    /// What to add to the launch arguments so that the harness reports its status.
+    fn hook_args(&self) -> Vec<String> {
+        let AgentState { cli, args, cwd, home, session_id, .. } = &*self.inner;
+        let Some(harness) = cli.hook_name() else {
+            return Vec::new();
+        };
+        let args = build_spawn_args(*cli, args, cwd, session_id.as_deref());
+        crate::harness_hooks::launch::args(&crate::harness_hooks::launch::Seat {
+            harness,
+            home,
+            cwd,
+            program: &resolve_on_augmented_path(cli.bin(), Some(home)),
+            path: &augmented_path(Some(home)),
+            args: &args,
+            subcommand: match cli {
+                AgentCli::Claude => claude_args_request_subcommand(&args),
+                AgentCli::Codex => codex_args_request_subcommand(&args),
+                _ => false,
+            },
+        })
+    }
+
     fn spawn(&self, app: &AppHandle) -> Result<()> {
         if !self.inner.launch_prepared.swap(false, Ordering::AcqRel) {
             if self.inner.project_root.join(".agent-workspaces").join(&self.inner.agent_id).join("agent.yaml").is_file() {
@@ -2278,6 +2329,8 @@ impl AgentTerminalPty {
             }
             self.prepare_launch()?;
         }
+        // Asking Codex takes seconds. The seat may be closed or replaced meanwhile, so before the check.
+        let hook_args = self.hook_args();
         if self.inner.inputs.is_closed() {
             return Err(anyhow!("agent closed before startup"));
         }
@@ -2303,12 +2356,14 @@ impl AgentTerminalPty {
         let resolved_bin = resolve_on_augmented_path(bin, Some(&self.inner.home));
         let mut cmd = CommandBuilder::new(resolved_bin.as_str());
         cmd.cwd(&self.inner.cwd);
-        let spawn_args = build_spawn_args(
+        let mut spawn_args = build_spawn_args(
             self.inner.cli,
             &self.inner.args,
             &self.inner.cwd,
             self.inner.session_id.as_deref(),
         );
+        spawn_args.splice(0..0, hook_args);
+        crate::harness_hooks::begin(&self.inner.shared_dir, &self.inner.agent_id, self.inner.cli.hook_name());
         for arg in &spawn_args {
             cmd.arg(arg.as_str());
         }

@@ -290,6 +290,44 @@ describe('Account-wide BBS view', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it('opens a requested thread, looking once more when it has only just arrived', async () => {
+    const read = vi.spyOn(client, 'bbsSnapshot').mockResolvedValue({ ...board(), threads: [] });
+    const column = (threadId?: string) => (
+      <RightColumn sceneKey="conversation" onOpenHotMem={() => {}} workspace={workspace} projectRoot={workspace.localRoot}
+        roomAgents={['alice']} agentMeta={AGENTS} bbsOpenRequest={threadId ? { threadId } : null} />
+    );
+    const view = render(column());
+    await act(async () => {});
+    const arriving = async (threadId: string, meanwhile = () => {}) => {
+      const next = deferred<client.BbsSnapshot>();
+      read.mockReturnValueOnce(next.promise);
+      view.rerender(column(threadId));
+      expect(screen.queryByTestId('input-field')).toBeNull();
+      meanwhile();
+      await act(async () => next.resolve(board()));
+    };
+
+    await arriving('thread-one', () => fireEvent.click(screen.getByRole('button', { name: 'Close Bulletin Board' })));
+    expect(screen.queryByRole('dialog', { name: 'Bulletin Board' })).toBeNull();
+
+    read.mockResolvedValue(board());
+    view.rerender(column('thread-one'));
+    expect(screen.getByTestId('input-field')).toBeInTheDocument();
+    await act(async () => {});
+
+    await arriving('thread-gone');
+    expect(screen.getByRole('button', { name: /Existing topic/ })).toBeInTheDocument();
+    view.unmount();
+
+    read.mockResolvedValue({ ...board(), threads: [] });
+    const second = render(column());
+    await act(async () => {});
+    read.mockResolvedValue(board());
+    second.rerender(column('thread-one'));
+    expect(screen.getByText('No BBS threads yet.')).toBeInTheDocument();
+    expect(await screen.findByTestId('input-field')).toBeInTheDocument();
+  });
+
   it('shows other projects without a project filter and can open and reply to their threads', async () => {
     const snapshot = board();
     const other = {

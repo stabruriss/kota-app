@@ -500,6 +500,10 @@ describe('useAgentRuntime work and exit handling', () => {
     act(() => {
       const listener = mocks.workListeners.get('alice');
       listener?.({
+        agentId: 'alice', state: 'working', cli: 'codex', sessionId: 'session-1',
+        timestamp: '2026-07-22T09:59:59.000Z', turnId: 'turn-1', reason: 'task_started',
+      });
+      listener?.({
         agentId: 'alice',
         state: 'working',
         timestamp: '2026-07-22T10:00:00.000Z',
@@ -519,7 +523,10 @@ describe('useAgentRuntime work and exit handling', () => {
       });
     });
 
-    expect(view.result.current.workState.get('alice')?.turnId).toBe('turn-2');
+    expect(view.result.current.workState.get('alice')).toMatchObject({
+      turnId: 'turn-2',
+      startedAt: '2026-07-22T10:00:00.000Z',
+    });
     act(() => {
       mocks.workListeners.get('alice')?.({
         agentId: 'alice',
@@ -581,6 +588,52 @@ describe('useAgentRuntime work and exit handling', () => {
       mocks.workListeners.get('alice')?.(liveTurn);
     });
     expect(view.result.current.workState.get('alice')?.turnId).toBe('live-turn');
+    view.unmount();
+  });
+
+  it('protects a silent hook turn only until native completion or hooks are disabled', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime('2026-07-22T10:00:00.000Z');
+    const view = renderHook(() => useAgentRuntime());
+    await act(async () => {
+      await view.result.current.recruit({
+        agentId: 'alice', cli: 'claude', projectRoot: '/tmp/kota/project',
+        cwd: '/tmp/kota/project/.agent-workspaces/alice',
+      });
+    });
+    const send = mocks.workListeners.get('alice')!;
+    const activity = {
+      agentId: 'alice', cli: 'claude', state: 'working', turnId: 'request-1',
+      timestamp: new Date().toISOString(), hookTurnOpen: true,
+    } as const;
+    act(() => send(activity));
+    act(() => send({ ...activity, hookTurnOpen: undefined, timestamp: new Date(Date.now() - 500).toISOString() }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(6 * 60_000); });
+    expect(view.result.current.workState.has('alice')).toBe(true);
+    act(() => send({ ...activity, turnId: 'request-2' }));
+    expect(view.result.current.workState.get('alice')?.turnId).toBe('request-2');
+    act(() => {
+      // A Claude tool result has no request ID.
+      send({ ...activity, turnId: null, reason: 'started', timestamp: new Date(Date.now() - 1000).toISOString() });
+      send({ ...activity, turnId: 'request-3', timestamp: new Date().toISOString() });
+    });
+    expect(view.result.current.workState.get('alice')).toMatchObject({
+      turnId: 'request-3', startedAt: activity.timestamp, lastActivityAt: new Date().toISOString(),
+    });
+    act(() => send({
+      agentId: 'alice', cli: 'claude', state: 'idle', turnId: 'request-4', timestamp: new Date().toISOString(),
+    }));
+    expect(view.result.current.workState.has('alice')).toBe(false);
+    act(() => send({ ...activity, hookTurnOpen: undefined }));
+    expect(view.result.current.workState.has('alice')).toBe(false);
+
+    const { saveHarnessHooks } = await vi.importActual<typeof import('../src/pty-client')>('../src/pty-client');
+    act(() => send({ ...activity, timestamp: new Date().toISOString() }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2 * 60_000); });
+    await act(async () => { await saveHarnessHooks(false); });
+    expect(view.result.current.workState.has('alice')).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3 * 60_000); });
+    expect(view.result.current.workState.has('alice')).toBe(false);
     view.unmount();
   });
 

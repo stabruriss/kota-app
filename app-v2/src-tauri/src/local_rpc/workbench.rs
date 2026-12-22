@@ -159,6 +159,9 @@ pub(super) fn queue_text(input: &Injection, limit: usize) -> (String, bool) {
 }
 
 fn queue_body<'a>(mut text: &'a str, input: &Injection) -> Option<&'a str> {
+    if let Some((_, rest)) = crate::solo_note::split_inline(text) {
+        text = rest;
+    }
     if text.starts_with("<KOTA_HANDOFF") {
         text = crate::shell_switch::split_inline(text, &input.details.target_agent_id)?.1;
     }

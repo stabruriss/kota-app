@@ -159,10 +159,14 @@ export interface AgentExitEvent {
 
 export type AgentWorkState = 'idle' | 'working' | 'maybeIdle' | 'failed' | 'interrupted';
 
+export const HARNESS_HOOKS_DISABLED = 'kota:harness-hooks-disabled';
+
 export interface AgentWorkStateEvent {
   agentId: string;
   state: AgentWorkState;
   timestamp: string;
+  /** Exempts this turn from inactivity expiry only. */
+  hookTurnOpen?: boolean;
   startedAt?: string | null;
   lastActivityAt?: string | null;
   cli?: AgentCli | string;

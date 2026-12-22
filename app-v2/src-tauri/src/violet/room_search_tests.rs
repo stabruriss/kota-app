@@ -326,6 +326,8 @@ fn search_excludes_process_messages_wrappers_dreams_system_actors_and_hidden_ent
             "skipped",
             serde_json::json!({ "actor_intent": "delivery-skipped" }),
         ),
+        ("solo-held", serde_json::json!({ "actor_intent": "delivery-solo" })),
+        ("solo-released", serde_json::json!({ "actor_intent": "delivery-solo-released" })),
         (
             "old-skipped",
             serde_json::json!({ "source": { "session_id": "fable", "native_event_id": "agentbus-fable:skipped" } }),
@@ -626,4 +628,25 @@ fn room_search_benchmark() {
             );
         }
     }
+}
+
+#[test]
+fn a_bus_message_is_found_by_its_exact_event_id_in_any_segment() {
+    let fixture = RoomFixture::new();
+    let row = |id: &str, native: &str, day: &str| {
+        let mut row = event(id, id);
+        row.shell = "system".into();
+        row.ts = format!("2026-04-{day}T10:00:00Z");
+        row.source.native_event_id = Some(native.into());
+        row
+    };
+    fixture.write(vec![
+        row("original", "agentbus-fable", "11"),
+        row("marker", "agentbus-fable:solo", "12"),
+        row("newest", "agentbus-other", "13"),
+    ]);
+    let found = |id: &str| read_actor_message(&fixture.0, id).unwrap().map(|message| message.text);
+    assert_eq!(found("agentbus-fable").as_deref(), Some("original"));
+    assert_eq!(found("agentbus-fable:solo").as_deref(), Some("marker"));
+    assert_eq!(found("agentbus"), None);
 }

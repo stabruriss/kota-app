@@ -3060,6 +3060,7 @@ fn detect_media_paths(
         let request = crate::VioletFileRefRequest {
             project_root: Some(project_root.to_string_lossy().into_owned()),
             path: reference.to_string(),
+            sender_agent_id: None,
         };
         let Some(resolved) = crate::resolve_violet_file_ref(&request).ok().flatten() else {
             continue;

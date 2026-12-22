@@ -1132,7 +1132,7 @@ pub fn run_cli() -> Result<()> {
             attachments,
             at,
         } => {
-            let identity = identity_from_env()?;
+            let identity = publisher_from_env()?;
             let body = read_stdin_body(!attachments.is_empty())?;
             let thread_id = create_thread_with_mentions_as(
                 &identity,
@@ -1149,7 +1149,7 @@ pub fn run_cli() -> Result<()> {
             attachments,
             at,
         } => {
-            let identity = identity_from_env()?;
+            let identity = publisher_from_env()?;
             let body = read_stdin_body(!attachments.is_empty())?;
             let post_id =
                 reply_with_mentions_as(&identity, &thread_id, body, attachments, at.into_iter().collect())?;
@@ -1596,6 +1596,19 @@ fn identity_from_env() -> Result<Identity> {
     identity_from(std::env::current_dir().ok().as_deref(), |key| {
         std::env::var(key).ok()
     })
+}
+
+/// Identity for `new` and `reply`, which an agent in Solo mode cannot use.
+fn publisher_from_env() -> Result<Identity> {
+    publisher_from(std::env::current_dir().ok().as_deref(), |key| std::env::var(key).ok())
+}
+
+fn publisher_from(cwd: Option<&Path>, env: impl Fn(&str) -> Option<String>) -> Result<Identity> {
+    let identity = identity_from(cwd, &env)?;
+    if crate::solo::caller_is_on(cwd, env) {
+        bail!(crate::solo::BBS_FROM_SOLO);
+    }
+    Ok(identity)
 }
 
 fn identity_from(
@@ -2440,6 +2453,14 @@ mod tests {
             identity_from(Some(&plain_dir), |k| mismatched.get(k).cloned()).unwrap();
         assert_eq!(fallback.agent_id, "agent-maple");
         assert_eq!(fallback.project_id, "maple-project");
+
+        // 4) In Solo mode the agent cannot publish, from its workspace or outside it. Reading takes no identity.
+        assert!(publisher_from(Some(&worktree), |k| matching.get(k).cloned()).is_ok());
+        crate::solo::set(&agent_cwd, true).unwrap();
+        for cwd in [&worktree, &plain_dir] {
+            let err = publisher_from(Some(cwd), |k| matching.get(k).cloned()).err().unwrap();
+            assert_eq!(err.to_string(), crate::solo::BBS_FROM_SOLO);
+        }
 
         fs::remove_dir_all(root).unwrap();
     }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocalModelConfiguration } from '../lib/local-model-configuration';
 import { controlLocalWorkbench, localSnapshot, setOfflineLocalModel } from '../lib/local-rpc';
@@ -9,6 +9,7 @@ import { AUTO_ROUTE_MODEL, stringErrorText, type AutoRouteGroup, type AutoRouteM
 import { StringLocalModelPicker } from './StringLocalModelPicker';
 import { localModelName, LocalProviderIcon } from './LocalModelPicker';
 import { LocalModelCredit } from './LocalModelCredit';
+import { useFanMenu, useFanTrigger } from './composer-fan';
 import '../styles/composer-model.css';
 
 const compact = (id: string) => [...id].length > 48 ? `…${[...id].slice(-48).join('')}` : id;
@@ -87,22 +88,8 @@ function ComposerRouteChoice({ models, selected, noJev, chosen, disabled, onChoo
   models: AutoRouteModel[]; selected?: string; noJev: boolean; chosen: boolean; disabled: boolean;
   onChoose: (model?: AutoRouteModel) => void; onJevSettings: () => void;
 }) {
-  const trigger = useRef<HTMLButtonElement>(null);
-  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const { trigger, anchor, open, close } = useFanTrigger(disabled);
   const model = models.find(item => item.id === selected);
-  const close = useCallback((restore = false) => { setAnchor(null); if (restore) trigger.current?.focus(); }, []);
-  const open = () => { if (disabled || !trigger.current) return; setAnchor(trigger.current.getBoundingClientRect()); };
-  useEffect(() => { if (disabled) close(); }, [disabled, close]);
-  useEffect(() => {
-    if (!anchor) return;
-    const dismiss = () => close();
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); close(true); }
-    };
-    window.addEventListener('keydown', escape, true);
-    window.addEventListener('resize', dismiss);
-    return () => { window.removeEventListener('keydown', escape, true); window.removeEventListener('resize', dismiss); };
-  }, [anchor, close]);
   return <>
     <button ref={trigger} type="button" className="composer-model-small" disabled={disabled}
       aria-haspopup="menu" aria-expanded={!!anchor} aria-label={model ? `${chosen ? 'Manual' : 'Default'} model: ${caption(model)}` : 'Auto String routing: Auto'} title={model ? caption(model) : 'Auto'}
@@ -119,33 +106,16 @@ function ComposerRouteFan({ anchor, models, selected, noJev, trigger, onChoose, 
   anchor: DOMRect; models: AutoRouteModel[]; selected?: string; noJev: boolean; trigger: RefObject<HTMLButtonElement>;
   onChoose: (model?: AutoRouteModel) => void; onJevSettings: () => void; onClose: () => void;
 }) {
-  const menu = useRef<HTMLDivElement>(null), [hover, setHover] = useState<string | null>(null), [focused, setFocused] = useState<string | null>(null);
-  const right = anchor.left < Math.min(360, innerWidth / 2);
-  const left = right ? Math.max(12, anchor.left - 8) : Math.max(12, anchor.right - Math.min(440, anchor.right - 12) + 42);
-  const width = Math.min(440, innerWidth - left - 12), bottom = Math.max(10, innerHeight - anchor.top - 4);
-  const step = Math.min(56, Math.max(28, (anchor.top - 24) / (models.length + 1)));
+  const [hover, setHover] = useState<string | null>(null), [focused, setFocused] = useState<string | null>(null);
   const items = [...models, undefined];
-  useEffect(() => { menu.current?.querySelector<HTMLButtonElement>('button')?.focus(); }, []);
-  useEffect(() => {
-    const outside = (event: PointerEvent) => { if (!menu.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) onClose(); };
-    document.addEventListener('pointerdown', outside);
-    return () => document.removeEventListener('pointerdown', outside);
-  }, [onClose, trigger]);
-  return createPortal(<div ref={menu} className={`composer-route-fan${right ? ' opens-right' : ''}`} role="menu" aria-label="Auto String models"
-    style={{ left, bottom, width, height: items.length * step + 20, '--fan-text-width': `${width - 70}px` } as CSSProperties}
-    onKeyDown={event => {
-      if (event.key === 'Tab') { onClose(); return; }
-      if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-      event.preventDefault();
-      const buttons = [...menu.current!.querySelectorAll<HTMLButtonElement>('button')], at = buttons.indexOf(document.activeElement as HTMLButtonElement);
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (at + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
-      buttons[next]?.focus();
-    }}>
+  // 360 plus the 90px the shell control takes on its left, so the fan keeps the side it always opened to.
+  const { menu, className, style, width, place, onKeyDown } = useFanMenu({ anchor, count: items.length, trigger, onClose, rightBefore: 450 });
+  return createPortal(<div ref={menu} className={className} role="menu" aria-label="Auto String models" style={style} onKeyDown={onKeyDown}>
     {items.map((model, index) => {
-      const id = model?.id ?? 'auto', t = (items.length - 1 - index) / (items.length - 1);
+      const id = model?.id ?? 'auto';
       const showFull = (hover ?? focused) === id && !!model;
       return <div key={id} className={`composer-fan-position${showFull ? ' hovered' : ''}`}
-        style={{ bottom: 12 + (items.length - 1 - index) * step, [right ? 'left' : 'right']: 8 + Math.round((1 - t) * 16), '--fan-angle': `${(right ? -1 : 1) * t * 8}deg` } as CSSProperties}>
+        style={place(index)}>
         <button type="button" role="menuitemradio" aria-checked={selected === model?.id} aria-disabled={!model && noJev ? true : undefined}
           className={`composer-fan-item${!model && noJev ? ' needs-jev' : ''}`}
           aria-label={model ? `${model.providerId} / ${model.modelId} • ${model.thinkingLevel}` : noJev ? 'Auto needs Jev. Open Jev settings' : 'Auto'}

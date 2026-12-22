@@ -53,6 +53,7 @@ fn detail(root: &Path) -> ProjectAgentDetail {
         agent_yaml_path: root.join("agent.yaml").to_string_lossy().into_owned(),
         notes: crate::project_agent_notes(root),
         status: "active".into(),
+        solo: false,
         archived_at: None,
         invite_eligibility: eligibility(
             root,

@@ -26,6 +26,7 @@ import {
   type SoulInput,
 } from '../pty-client';
 import {
+  HARNESS_HOOKS_DISABLED,
   linesToGridSnapshot,
   type AgentSpawnRequest,
   type AgentExitEvent,
@@ -184,7 +185,7 @@ export function useAgentRuntime(options: AgentRuntimeOptions = {}): AgentRuntime
       workTimeoutRefs.current.delete(agentId);
       setState((s) => {
         const current = s.workState.get(agentId);
-        if (!current || hasAuthoritativeActiveTurn(current)) return s;
+        if (!current || current.hookTurnOpen || hasAuthoritativeActiveTurn(current)) return s;
         const currentRemainingMs = workEventRemainingMs(
           current.lastActivityAt ?? current.timestamp,
         );
@@ -199,11 +200,17 @@ export function useAgentRuntime(options: AgentRuntimeOptions = {}): AgentRuntime
 
   const local = useLocalAgentRuntime({ setState, generations: generationRefs, subscriptions: unlistenRefs, clearWorkTimer, gridStore });
 
-  const pruneExpiredWorkStates = useCallback(() => {
+  const pruneExpiredWorkStates = useCallback((hooksDisabled = false) => {
     setState((s) => {
       let changed = false;
       const workState = new Map(s.workState);
       for (const [agentId, evt] of workState) {
+        if (hooksDisabled && !evt.hookTurnOpen) continue;
+        if (evt.hookTurnOpen) {
+          if (!hooksDisabled) continue;
+          workState.set(agentId, { ...evt, hookTurnOpen: undefined });
+          changed = true;
+        }
         if (hasAuthoritativeActiveTurn(evt)) continue;
         const remainingMs = workEventRemainingMs(evt.lastActivityAt ?? evt.timestamp);
         if (remainingMs !== 0) continue;
@@ -269,13 +276,15 @@ export function useAgentRuntime(options: AgentRuntimeOptions = {}): AgentRuntime
         ...evt,
         turnId: incomingTurnId ?? inheritedTurnId,
       };
+      // A native prompt replayed within the one-second tolerance can predate
+      // the hook. Keep its native IDs without losing the newer exemption.
+      if (existing?.hookTurnOpen && existingTime && eventParsed <= Date.parse(existingTime)) {
+        nextEvent.hookTurnOpen = true;
+      }
       const authoritativeActiveTurn = hasAuthoritativeActiveTurn(nextEvent);
       const remainingMs = workEventRemainingMs(timestamp);
-      if (authoritativeActiveTurn && remainingMs === 0) {
-        return s;
-      }
-      if (!authoritativeActiveTurn && remainingMs === 0) {
-        if (!existing) return s;
+      if (!nextEvent.hookTurnOpen && remainingMs === 0) {
+        if (authoritativeActiveTurn || !existing) return s;
         workState.delete(agentId);
         clearWorkTimer(agentId);
         return { ...s, workState };
@@ -287,6 +296,7 @@ export function useAgentRuntime(options: AgentRuntimeOptions = {}): AgentRuntime
         existing.timestamp === nextEvent.timestamp &&
         existing.sessionId === nextEvent.sessionId &&
         existing.nativeEventId === nextEvent.nativeEventId &&
+        existing.hookTurnOpen === nextEvent.hookTurnOpen &&
         existing.turnId === nextEvent.turnId
       ) {
         return s;
@@ -295,7 +305,8 @@ export function useAgentRuntime(options: AgentRuntimeOptions = {}): AgentRuntime
       const resetStartedAt =
         !existing ||
         (nextEvent.sessionId && nextEvent.sessionId !== existing.sessionId) ||
-        (nextEvent.turnId && nextEvent.turnId !== existing.turnId) ||
+        // Claude's request ID can change several times within a single turn.
+        (authoritativeActiveTurn && nextEvent.turnId && nextEvent.turnId !== existing.turnId) ||
         nextEvent.reason === 'prompt-submitted';
       workState.set(agentId, {
         ...nextEvent,
@@ -306,7 +317,7 @@ export function useAgentRuntime(options: AgentRuntimeOptions = {}): AgentRuntime
           : (existing.startedAt ?? existing.timestamp ?? timestamp),
         lastActivityAt: timestamp,
       });
-      if (authoritativeActiveTurn) {
+      if (authoritativeActiveTurn || remainingMs === 0) {
         clearWorkTimer(agentId);
       } else {
         scheduleWorkTimeout(agentId, timestamp);
@@ -318,7 +329,12 @@ export function useAgentRuntime(options: AgentRuntimeOptions = {}): AgentRuntime
   useEffect(() => {
     pruneExpiredWorkStates();
     const timer = window.setInterval(pruneExpiredWorkStates, AGENT_WORK_PRUNE_INTERVAL_MS);
-    return () => window.clearInterval(timer);
+    const onDisabled = () => pruneExpiredWorkStates(true);
+    window.addEventListener(HARNESS_HOOKS_DISABLED, onDisabled);
+    return () => {
+      window.removeEventListener(HARNESS_HOOKS_DISABLED, onDisabled);
+      window.clearInterval(timer);
+    };
   }, [pruneExpiredWorkStates]);
 
   // On unmount, drop all subscriptions.

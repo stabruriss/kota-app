@@ -32,6 +32,48 @@ fn source(path: PathBuf) -> NativeSource {
 }
 
 #[test]
+fn solo_off_keeps_the_bus_receipt_without_a_user_bubble() {
+    let agent = agent(PathBuf::from("/tmp/unused"));
+    let source = source(PathBuf::from("/tmp/source"));
+    let off = crate::solo_note::Note::Off;
+    let frame = "<KOTA_MESSAGE id=\"agentbus-solo\" from=\"agent-peer\" to=\"agent-fixture73\" intent=\"handoff\">\nHello\n</KOTA_MESSAGE>";
+    let handoff = prefix(&uuid::Uuid::new_v4().to_string());
+    for inner in ["", handoff.as_str()] {
+        let raw = format!("{}{inner}{frame}", off.block());
+        let native = event(&agent, &source, "user", "message", "2026-09-20T12:00:01Z", "bus", raw);
+        assert_eq!(native.text, frame);
+        let expanded = expand_shell_handoffs(vec![native]);
+        let receipts: Vec<_> = expanded.iter().filter_map(agent_bus_receipt_from_event).collect();
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].event_id, "agentbus-solo");
+        let visible = filter_internal_agent_bus_envelopes(expanded);
+        assert_eq!(visible.len(), if inner.is_empty() { 1 } else { 2 });
+        assert!(visible.iter().all(|e| e.role == "system" && native_work_event(e).is_none()));
+        assert_eq!(visible[0].message_origin.as_deref(), Some("solo_note"));
+        assert_eq!(visible[0].text, off.text());
+    }
+}
+
+#[test]
+fn solo_notes_dedupe_by_delivery_even_when_the_next_prompt_repeats() {
+    let agent = agent(PathBuf::from("/tmp/unused"));
+    let source = source(PathBuf::from("/tmp/source"));
+    let note = crate::solo_note::Note::On;
+    let parse = |id, time, text| event(&agent, &source, "user", "message", time, id, text);
+    let first = "2026-09-20T12:00:01Z";
+    let raw = format!("[Image #1]\n{}Continue.\n", note.block());
+    let edited = raw.replace("Solo mode", "another mode");
+    assert_eq!(parse("quoted", first, edited.clone()).text, edited);
+    let a = parse("a", first, raw.clone());
+    let b = parse("b", "2026-09-20T12:00:30Z", raw);
+    assert_eq!(a.text, "[Image #1]\nContinue.\n");
+    let cached = dedupe_native_events(vec![a.clone(), a, b]);
+    let events = dedupe_native_events(expand_shell_handoffs(cached));
+    let rows = dedupe_room_messages(events.into_iter().map(event_to_message).collect());
+    assert_eq!(rows.iter().filter(|m| m.message_origin.as_deref() == Some("solo_note")).count(), 2);
+}
+
+#[test]
 fn shell_handoff_is_split_before_truncation_and_bus_receipt_extraction() {
     let agent = agent(PathBuf::from("/tmp/unused"));
     let source = source(PathBuf::from("/tmp/source"));

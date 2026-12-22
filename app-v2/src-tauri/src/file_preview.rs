@@ -63,6 +63,7 @@ mod tests {
             crate::resolve_violet_file_ref(&crate::VioletFileRefRequest {
                 project_root: Some(self.root.to_string_lossy().into_owned()),
                 path: "preview.png".into(),
+                sender_agent_id: None,
             })
             .unwrap()
             .unwrap()
@@ -89,6 +90,47 @@ mod tests {
         assert_eq!(first.version, second.version);
         let json = serde_json::to_value(first).unwrap();
         assert!(json["version"].is_string());
+    }
+
+    #[test]
+    fn the_senders_folder_is_tried_only_when_the_project_has_no_such_file() {
+        let fixture = Fixture::new();
+        let root = fs::canonicalize(&fixture.root).unwrap();
+        let write = |path: &str| {
+            let file = root.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, path).unwrap();
+            file.to_string_lossy().into_owned()
+        };
+        let resolve = |path: &str, sender: Option<&str>| {
+            crate::resolve_violet_file_ref(&crate::VioletFileRefRequest {
+                project_root: Some(root.to_string_lossy().into_owned()),
+                path: path.into(),
+                sender_agent_id: sender.map(str::to_owned),
+            })
+            .unwrap()
+            .map(|found| found.path)
+        };
+        let own = write(".agent-workspaces/agent-a/project-files/sketch.png");
+        assert_eq!(resolve("project-files/sketch.png", Some("agent-a")), Some(own));
+        assert_eq!(resolve("project-files/sketch.png", None), None);
+        assert_eq!(resolve("project-files/sketch.png", Some("agent-b")), None);
+
+        // A project copy wins, and two project copies stay ambiguous.
+        let project = write("notes.md");
+        write(".agent-workspaces/agent-a/notes.md");
+        assert_eq!(resolve("notes.md", Some("agent-a")), Some(project));
+        write("project-memory/notes.md");
+        assert_eq!(resolve("notes.md", Some("agent-a")), None);
+
+        // Anything but a plain folder name is ignored, though each of these would lead to the sketch.
+        for (path, sender) in [
+            ("agent-a/project-files/sketch.png", ""),
+            ("agent-a/project-files/sketch.png", "agent-a/.."),
+            ("project-files/sketch.png", "../.agent-workspaces/agent-a"),
+        ] {
+            assert_eq!(resolve(path, Some(sender)), None, "{sender}");
+        }
     }
 
     #[test]

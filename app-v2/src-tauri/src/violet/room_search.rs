@@ -346,7 +346,7 @@ fn searchable(event: &ChathistoryEvent, human_only: bool) -> bool {
         .actor_intent
         .as_deref()
         .filter(|value| !value.is_empty());
-    if matches!(intent, Some("delivery-skipped" | "bbs-thread" | "dream"))
+    if matches!(intent, Some("delivery-skipped" | crate::solo::HELD_INTENT | crate::solo::RELEASED_INTENT | "bbs-thread" | "dream"))
         || (event.agent_id == "laughing-man" && intent != Some("telegram"))
         || (event.agent_id == "ember" && intent != Some("reminder"))
         || event
@@ -393,6 +393,28 @@ fn previewable(event: &ChathistoryEvent) -> bool {
         || (event.display
             && (matches!(event.kind.as_str(), "compaction" | "interrupt")
                 || is_codex_turn_aborted_wrapper_text(&event.text)))
+}
+
+/// The room row of the bus or BBS message sent under this event id.
+pub fn read_actor_message(project_root: &Path, event_id: &str) -> Result<Option<VioletChatMessage>, String> {
+    let encoded_id = json_fragment(event_id);
+    for segment in segments(project_root)? {
+        let bytes = read_segment(&segment)?;
+        for line in segment_lines(&bytes).into_iter().rev() {
+            if memchr::memmem::find(line, encoded_id.as_bytes()).is_none()
+                && !has_alternate_json_escapes(line)
+            {
+                continue;
+            }
+            let Ok(event) = serde_json::from_slice::<ChathistoryEvent>(line) else {
+                continue;
+            };
+            if event.shell == "system" && event.source.native_event_id.as_deref() == Some(event_id) {
+                return Ok(Some(message_from_chathistory_event(event)));
+            }
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn read_around(

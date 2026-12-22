@@ -33,10 +33,11 @@ import {
   type VioletComposerSentDetail,
 } from './violet-room-events';
 import { ProjectAgentName } from './ProjectAgentName';
-import { ProviderBadge } from './ProviderBadge';
+import { HumanBadge, ProviderBadge } from './ProviderBadge';
 import { VioletTemporalDivider } from './VioletTemporalDivider';
 import { withoutDanceNativeEchoes } from '../lib/puppeteer-dance';
 import { restoreDanceDelivery, type DanceDelivery } from '../lib/dance-composer';
+import { HUMAN_MODEL, humanEffort } from '../lib/human-effort';
 import { providerIconForId } from '../lib/provider-icons';
 import { avatarClassForId, avatarImageStyleForId } from '../lib/hero-avatars';
 import { AgentCommendButton } from './AgentCommendButton';
@@ -93,6 +94,10 @@ interface VioletRoomPanelProps {
   /** Kota Local: open the agent's workbench at its queue. App owns the workbench. */
   onOpenLocalWorkbench?: (agentId: AgentId, section?: 'queue') => void;
   localQueueGuards?: ReadonlySet<string>;
+  soloAgents?: ReadonlySet<AgentId>;
+  /** Delivers one message Solo mode held back. */
+  onReleaseSolo?: (eventId: string) => Promise<void>;
+  onOpenBbsThread?: (threadId: string | null) => void;
   onRetryComposerMessage?: (request: VioletComposerRetryRequest) => boolean | void | Promise<boolean | void>;
   onQuoteMessage?: (quote: RoomQuoteReference) => RoomQuoteInsertResult;
   onClose?: () => void;
@@ -278,6 +283,9 @@ export function VioletRoomPanel({
   onRefreshAgentSession,
   onOpenLocalWorkbench,
   localQueueGuards = EMPTY_LOCAL_QUEUE_GUARDS,
+  soloAgents,
+  onReleaseSolo,
+  onOpenBbsThread,
   onRetryComposerMessage,
   onQuoteMessage,
   onClose,
@@ -905,9 +913,10 @@ export function VioletRoomPanel({
     () => mergeRoomMessages(state?.messages ?? [], localMessagesForProject),
     [localMessagesForProject, state?.messages],
   );
+  const solo = useMemo(() => foldSoloMarkers(mergedMessages), [mergedMessages]);
   const messagesWithAgentBusDelivery = useMemo(
-    () => applyAgentBusDeliveryStates(mergedMessages, agentBusDeliveries),
-    [agentBusDeliveries, mergedMessages],
+    () => applyAgentBusDeliveryStates(solo.messages, agentBusDeliveries),
+    [agentBusDeliveries, solo],
   );
   const guardedMessages = useMemo(() => applyLocalQueueRetryGuards(messagesWithAgentBusDelivery, projectRoot ?? null, localQueueGuards),
     [messagesWithAgentBusDelivery, projectRoot, localQueueGuards]);
@@ -1271,6 +1280,11 @@ export function VioletRoomPanel({
               onRetryComposerMessage={retryComposerMessage}
               onRetryAgentBusMessage={retryAgentBusMessage}
               onQuoteMessage={onQuoteMessage ? insertRoomQuote : undefined}
+              heldBySolo={solo.held.has(message.nativeEventId ?? '')
+                ? (soloAgents?.has(message.targetAgentIds?.[0] ?? '') ? 'on' : 'ended')
+                : undefined}
+              onReleaseSolo={onReleaseSolo}
+              onOpenBbsThread={onOpenBbsThread}
               localPendingAgentIds={localPendingTargetsByMessageId.get(message.id)}
               onOpenLocalWorkbench={localPendingTargetsByMessageId.has(message.id) ? onOpenLocalWorkbench : undefined}
             />
@@ -1314,6 +1328,9 @@ export const VioletMessageBubble = memo(function VioletMessageBubble({
   onRetryComposerMessage,
   onRetryAgentBusMessage,
   onQuoteMessage,
+  heldBySolo,
+  onReleaseSolo,
+  onOpenBbsThread,
   localPendingAgentIds,
   onOpenLocalWorkbench,
   searchResult,
@@ -1335,6 +1352,10 @@ export const VioletMessageBubble = memo(function VioletMessageBubble({
   onRetryComposerMessage?: (message: VioletRoomMessage) => void;
   onRetryAgentBusMessage?: (message: VioletRoomMessage) => void;
   onQuoteMessage?: (quote: RoomQuoteReference) => void;
+  /** Undelivered because its target was in Solo mode, which is still on or has ended. */
+  heldBySolo?: 'on' | 'ended';
+  onReleaseSolo?: (eventId: string) => Promise<void>;
+  onOpenBbsThread?: (threadId: string | null) => void;
   /** Kota Local targets of this message whose delivery the runtime still owns. */
   localPendingAgentIds?: readonly AgentId[];
   onOpenLocalWorkbench?: (agentId: AgentId, section?: 'queue') => void;
@@ -1388,6 +1409,29 @@ export const VioletMessageBubble = memo(function VioletMessageBubble({
     return <GhostSasayakiBubble message={message} projectRoot={projectRoot} />;
   }
   if (isBbsThreadPromptMessage(message)) {
+    if (heldBySolo) {
+      const threadId = /^Thread: (\S+)$/m.exec(message.text)?.[1] ?? null;
+      const name = targetBadgeLabel(message.targetAgentIds?.[0] ?? '', agentMeta, humanTargetName);
+      return (
+        <article className="violet-msg user ghost-sasayaki bbs-thread-prompt" data-violet-message-id={message.id}>
+          <details className="violet-ghost-sasayaki-details" open>
+            <summary>
+              <span>{heldBySolo === 'on'
+                ? `BBS thread asks for ${name}, but ${name} is in Solo mode`
+                : `BBS thread asks for ${name} · not delivered`}</span>
+            </summary>
+            <div className="violet-ghost-sasayaki-body">
+              {threadId && <p className="solo-bbs-thread">{threadId}</p>}
+              <div className="solo-row-actions">
+                <SoloReleaseButton message={message} onRelease={onReleaseSolo}
+                  label={heldBySolo === 'on' ? `Turn off Solo for ${name} and deliver` : 'Deliver now'} />
+                <button type="button" className="solo-row-btn quiet" onClick={() => onOpenBbsThread?.(threadId)}>Check BBS</button>
+              </div>
+            </div>
+          </details>
+        </article>
+      );
+    }
     return <BbsThreadPromptBubble message={message} projectRoot={projectRoot} />;
   }
   const isCommentary = message.kind === 'commentary';
@@ -1401,6 +1445,10 @@ export const VioletMessageBubble = memo(function VioletMessageBubble({
   const showAvatar = isPuppeteer || (!isUser && (!isProcess || isCommentary));
   // End-turn only: keep the multi-agent Progress avatar stack and layout unchanged.
   const showProviderBadge = !isUser && message.kind === 'message' && !!providerIconForId(message.shell);
+  const isHumanInput = message.kind === 'message' && (
+    (isUser && !isPuppeteer) ||
+    (message.agentId === 'laughing-man' && message.actorIntent === 'telegram')
+  );
   const progressEntries = isCommentary ? progressEntriesForMessage(message) : [];
   const progressItems = progressEntries.map((entry) => entry.text);
   const latestProgressEntry = progressEntries[progressEntries.length - 1];
@@ -1542,6 +1590,7 @@ export const VioletMessageBubble = memo(function VioletMessageBubble({
         isPuppeteer ? 'agent puppeteer-origin' : isUser ? 'user' : isProcess ? 'process' : 'agent',
         message.kind,
         showRetry ? 'delivery-issue' : '',
+        heldBySolo ? 'solo-held' : '',
         hasLocalPending ? 'local-pending' : '',
         isEmberDream || dreamEntryBody !== null ? 'ember-dream' : '',
         dreamEntryBody !== null ? 'had-dreams' : '',
@@ -1740,6 +1789,8 @@ export const VioletMessageBubble = memo(function VioletMessageBubble({
                   projectRoot={projectRoot}
                   enableLocalFileRefs
                   nativeMessage={message}
+                  // A human row's agentId is the agent it went to.
+                  senderAgentId={message.role === 'assistant' ? message.agentId : undefined}
                 />
               )}
             </>
@@ -1766,6 +1817,16 @@ export const VioletMessageBubble = memo(function VioletMessageBubble({
             </button>
           )}
         </div>
+        {heldBySolo && (
+          <div className={heldBySolo === 'on' ? 'solo-row-note' : 'solo-row-note plain'}>
+            <i aria-hidden />
+            <span>{heldBySolo === 'on'
+              ? `Not delivered · ${targetBadgeLabel(message.targetAgentIds?.[0] ?? '', agentMeta, humanTargetName)} is in Solo mode`
+              : 'Not delivered'}</span>
+            <SoloReleaseButton message={message} onRelease={onReleaseSolo}
+              label={heldBySolo === 'on' ? 'Turn off Solo and deliver' : 'Deliver now'} />
+          </div>
+        )}
         {showProviderBadge && (
           <div className="violet-msg-model">
             <ProviderBadge provider={message.shell} size={10} />
@@ -1778,6 +1839,9 @@ export const VioletMessageBubble = memo(function VioletMessageBubble({
             )}
           </div>
         )}
+        {isHumanInput && (
+          <HumanModelCaption body={parsedQuotePrompt.body} quoted={parsedQuotePrompt.quotes.length > 0} />
+        )}
       </div>
     </article>
   );
@@ -1788,6 +1852,21 @@ export const VioletMessageBubble = memo(function VioletMessageBubble({
       )}
       {bubble}
     </>
+  );
+});
+
+const HumanModelCaption = memo(function HumanModelCaption({ body, quoted }: {
+  body: string;
+  quoted: boolean;
+}) {
+  return (
+    <div className="violet-msg-model">
+      <HumanBadge size={12} />
+      <span className="violet-msg-model-text">
+        {HUMAN_MODEL}
+        <span className="violet-msg-effort"> • {humanEffort(body, quoted)}</span>
+      </span>
+    </div>
   );
 });
 
@@ -1927,6 +2006,27 @@ function isQuoteableRoomMessage(message: VioletRoomMessage): boolean {
     );
   }
   return false;
+}
+
+function SoloReleaseButton({ message, label, onRelease }: {
+  message: VioletRoomMessage;
+  label: string;
+  onRelease?: (eventId: string) => Promise<void>;
+}) {
+  const [releasing, setReleasing] = useState(false);
+  return (
+    <button
+      type="button"
+      className="solo-row-btn"
+      disabled={releasing || !onRelease}
+      onClick={() => {
+        setReleasing(true);
+        void onRelease?.(message.nativeEventId ?? '').finally(() => setReleasing(false));
+      }}
+    >
+      {label}
+    </button>
+  );
 }
 
 function LocalQueueIcon() {
@@ -2153,16 +2253,16 @@ const ProgressEntryContent = memo(function ProgressEntryContent({
   if (noteLabel) {
     return <div className="violet-commentary-entry-content note">
       <NoteUpdateMark placement="entry" label={noteLabel} />
-      <MarkdownText text={entry.text} projectRoot={projectRoot} enableLocalFileRefs />
+      <MarkdownText text={entry.text} projectRoot={projectRoot} enableLocalFileRefs senderAgentId={entry.agentId} />
     </div>;
   }
   if (!subagent) {
-    return <MarkdownText text={entry.text} projectRoot={projectRoot} enableLocalFileRefs />;
+    return <MarkdownText text={entry.text} projectRoot={projectRoot} enableLocalFileRefs senderAgentId={entry.agentId} />;
   }
   return (
     <div className="violet-commentary-entry-content subagent">
       <SubagentUpdateMark placement="entry" />
-      <MarkdownText text={entry.text} projectRoot={projectRoot} enableLocalFileRefs />
+      <MarkdownText text={entry.text} projectRoot={projectRoot} enableLocalFileRefs senderAgentId={entry.agentId} />
     </div>
   );
 });
@@ -2378,6 +2478,7 @@ type ClaudeNativeImageRenderState = {
 
 type MarkdownRenderOptions = {
   projectRoot?: string | null;
+  senderAgentId?: string;
   previewImageRefs: ReadonlySet<string>;
   enableLocalFileRefs: boolean;
   claudeNativeImages: ClaudeNativeImageRenderState | null;
@@ -2408,11 +2509,13 @@ export const MarkdownText = memo(function MarkdownText({
   projectRoot,
   enableLocalFileRefs = false,
   nativeMessage,
+  senderAgentId,
 }: {
   text: string;
   projectRoot?: string | null;
   enableLocalFileRefs?: boolean;
   nativeMessage?: ClaudeNativeMessageRef | null;
+  senderAgentId?: string;
 }) {
   const blocks = useMemo(() => parseMarkdownBlocks(text), [text]);
   const previewImageRefs = useMemo(() => collectPreviewImageRefs(text), [text]);
@@ -2430,10 +2533,11 @@ export const MarkdownText = memo(function MarkdownText({
   const claudeNativeImages = useClaudeNativeImages(claudeNativeRequest);
   const renderOptions = useMemo<MarkdownRenderOptions>(() => ({
     projectRoot: projectRoot ?? null,
+    senderAgentId,
     previewImageRefs,
     enableLocalFileRefs,
     claudeNativeImages,
-  }), [claudeNativeImages, enableLocalFileRefs, previewImageRefs, projectRoot]);
+  }), [claudeNativeImages, enableLocalFileRefs, previewImageRefs, projectRoot, senderAgentId]);
   return (
     <div className="violet-msg-text">
       {blocks.map((block, index) => {
@@ -2840,6 +2944,7 @@ const RichInline = memo(function RichInline({
             value={part.value}
             kind={part.kind}
             projectRoot={options.projectRoot}
+            senderAgentId={options.senderAgentId}
             enableLocalFileRefs={options.enableLocalFileRefs}
             previewImage={part.kind === 'image' && options.previewImageRefs.has(part.value)}
           />
@@ -3111,6 +3216,7 @@ function renderInlineMarkdown(
             label={codeText}
             kind={codeFileRef.kind}
             projectRoot={options.projectRoot}
+            senderAgentId={options.senderAgentId}
             enableLocalFileRefs={options.enableLocalFileRefs}
             previewImage={options.previewImageRefs.has(codeFileRef.value)}
             inlineCode
@@ -3131,6 +3237,7 @@ function renderInlineMarkdown(
             rawText={value}
             kind={link.image || isImageFileRef(link.destination) ? 'image' : 'file'}
             projectRoot={options.projectRoot}
+            senderAgentId={options.senderAgentId}
             enableLocalFileRefs={options.enableLocalFileRefs}
             previewImage={options.previewImageRefs.has(link.destination)}
           />,
@@ -3287,6 +3394,7 @@ const LocalFileRef = memo(function LocalFileRef({
   rawText,
   kind,
   projectRoot,
+  senderAgentId,
   enableLocalFileRefs,
   previewImage,
   inlineCode = false,
@@ -3297,6 +3405,7 @@ const LocalFileRef = memo(function LocalFileRef({
   rawText?: string;
   kind: 'file' | 'image';
   projectRoot?: string | null;
+  senderAgentId?: string;
   enableLocalFileRefs?: boolean;
   previewImage?: boolean;
   inlineCode?: boolean;
@@ -3314,7 +3423,7 @@ const LocalFileRef = memo(function LocalFileRef({
     setFileContextMenu(null);
     hadSelectionBeforeContextMenuRef.current = null;
     if (!enableLocalFileRefs) return undefined;
-    void violetResolveFileRef({ projectRoot: projectRoot ?? null, path: value })
+    void violetResolveFileRef({ projectRoot: projectRoot ?? null, path: value, senderAgentId })
       .then((result) => {
         if (cancelled) return;
         setResolved(result);
@@ -3326,14 +3435,14 @@ const LocalFileRef = memo(function LocalFileRef({
     return () => {
       cancelled = true;
     };
-  }, [enableLocalFileRefs, projectRoot, value]);
+  }, [enableLocalFileRefs, projectRoot, senderAgentId, value]);
 
   const openRef = useCallback(() => {
     if (!enableLocalFileRefs || !resolved) return;
-    void violetOpenFileRef({ projectRoot: projectRoot ?? null, path: value }).catch((err) => {
+    void violetOpenFileRef({ projectRoot: projectRoot ?? null, path: value, senderAgentId }).catch((err) => {
       console.warn('[violet-room] open file ref failed', err);
     });
-  }, [enableLocalFileRefs, projectRoot, resolved, value]);
+  }, [enableLocalFileRefs, projectRoot, resolved, senderAgentId, value]);
 
   const handleMouseDown = useCallback((event: MouseEvent<HTMLElement>) => {
     // WebKit selects the clicked word before contextmenu. Preserve only a
@@ -3739,6 +3848,29 @@ export function mergeRoomMessages(
   ));
 }
 
+const SOLO_HELD_INTENT = 'delivery-solo';
+const SOLO_RELEASED_INTENT = 'delivery-solo-released';
+const NONE_HELD: ReadonlySet<string> = new Set();
+
+export function isSoloMarker(message: VioletChatMessage): boolean {
+  return message.actorIntent === SOLO_HELD_INTENT || message.actorIntent === SOLO_RELEASED_INTENT;
+}
+
+/** Takes Solo mode's marker rows out of the room. `held` lists the messages they leave undelivered. */
+export function foldSoloMarkers(messages: VioletRoomMessage[]): {
+  messages: VioletRoomMessage[];
+  held: ReadonlySet<string>;
+} {
+  const markers = messages.filter(isSoloMarker);
+  if (markers.length === 0) return { messages, held: NONE_HELD };
+  const eventIds = (intent: string) => markers
+    .filter((marker) => marker.actorIntent === intent)
+    .map((marker) => (marker.nativeEventId ?? '').replace(/:solo(-delivered)?$/, ''));
+  const held = new Set(eventIds(SOLO_HELD_INTENT));
+  for (const eventId of eventIds(SOLO_RELEASED_INTENT)) held.delete(eventId);
+  return { messages: messages.filter((message) => !isSoloMarker(message)), held };
+}
+
 export function violetMessageMatchesAgentFilter(message: VioletRoomMessage, agentIds: ReadonlySet<AgentId>): boolean {
   if (agentIds.size === 0) return false;
   if (message.role === 'user') {
@@ -3816,7 +3948,7 @@ function markGhostSasayakiMessages(
     .sort((a, b) => a.time - b.time || a.message.id.localeCompare(b.message.id));
 
   const markedInternalEchoes = nativeMessages.map((message) => (
-    message.messageOrigin === 'shell_handoff' || isNativeInternalAgentBusEnvelopeEcho(message)
+    message.messageOrigin === 'shell_handoff' || message.messageOrigin === 'solo_note' || isNativeInternalAgentBusEnvelopeEcho(message)
       ? { ...message, ghostSasayaki: true }
       : message
   ));
@@ -4129,6 +4261,7 @@ function shouldTrackAgentBusDelivery(message: VioletRoomMessage): boolean {
     message.agentId !== 'user' &&
     !!message.nativeEventId?.startsWith('agentbus-') &&
     !message.nativeEventId.includes(':skipped') &&
+    !isSoloMarker(message) &&
     !!message.targetAgentIds?.length &&
     message.text.trim().length > 0
   );
@@ -4442,6 +4575,8 @@ function dedupeRoomMessages(messages: VioletRoomMessage[]): VioletRoomMessage[] 
     const key = message.temporalGap && message.agentId === 'user' ? `composer:${message.id}`
       // Each saved mark change is its own row: an edit and a delete of one mark carry the same text.
       : NOTE_PROGRESS_LABELS.has(message.messageOrigin ?? '') ? `note:${message.id}`
+      // Solo's markers and notes repeat one text, each about its own message.
+      : isSoloMarker(message) || message.messageOrigin === 'solo_note' ? `solo:${message.id}`
       : [
         message.agentId,
         message.role,

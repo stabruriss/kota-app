@@ -68,8 +68,8 @@ pub(super) fn snapshot(
         .filter(|name| !name.is_empty())
         .unwrap_or(&detail.display_name)
         .to_string();
-    let shell = fs::read_to_string(&detail.shell_path)
-        .map_err(|err| format!("read {}: {err}", detail.shell_path))?;
+    let shell = super::without_agent_choices(&fs::read_to_string(&detail.shell_path)
+        .map_err(|err| format!("read {}: {err}", detail.shell_path))?);
     Ok(TavernHeroProfileDraft {
         hero_id: detail.invite_eligibility.proposed_hero_id.clone(),
         name_fields: (requested_display_name == detail.display_name)

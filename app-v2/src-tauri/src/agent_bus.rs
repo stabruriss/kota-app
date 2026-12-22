@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::integrations::IntegrationManager;
 use crate::message_origin::MessageOrigin;
 use crate::pty::{agent::{AgentSpawnRequest, NotTaken}, PtyManager};
+use crate::solo;
 use crate::violet::{self, ActorMessageRecord};
 
 #[path = "local_rpc/actor.rs"]
@@ -33,6 +34,7 @@ pub struct AgentBusManager {
     dispatch_watchers: Mutex<HashMap<PathBuf, AgentBusDispatchWatch>>,
     actor_message_log: Mutex<()>,
     dispatch_processing: Mutex<()>,
+    solo_release: Mutex<()>,
 }
 
 struct AgentBusDispatchWatch {
@@ -55,6 +57,30 @@ pub struct ActorMessage {
     pub origin: MessageOrigin,
     /// Host-only: the Telegram text/caption before media paths, for Soul eligibility.
     pub soul_eligibility: Option<String>,
+}
+
+impl ActorMessage {
+    fn record(&self) -> ActorMessageRecord {
+        ActorMessageRecord {
+            actor_id: self.actor_id.clone(),
+            actor_name: self.actor_name.clone(),
+            text: self.text.clone(),
+            target_agent_ids: vec![self.target_agent_id.clone()],
+            event_id: self.event_id.clone(),
+            actor_intent: Some(self.intent.clone()),
+            origin: self.origin,
+        }
+    }
+
+    fn solo_marker(&self, event_id: String, intent: &str, text: String) -> ActorMessageRecord {
+        ActorMessageRecord {
+            event_id,
+            actor_intent: Some(intent.into()),
+            text,
+            origin: MessageOrigin::System,
+            ..self.record()
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -354,6 +380,17 @@ impl AgentBusManager {
             });
         }
 
+        if held_by_solo(message.origin, &message.project_root, &message.target_agent_id) {
+            let (changed_paths, note) = self.record_held_by_solo(&message)?;
+            violet::emit_room_changed(app, &message.project_root, "actor-message", changed_paths);
+            let _ = fs::remove_file(&ownership_retry);
+            return Ok(ActorDeliveryResult {
+                submitted: false,
+                skipped_reason: Some(note),
+                duplicate: false,
+            });
+        }
+
         if !local::applies(pty, &message) {
             let preflight = pty.agent_check_session(&message.target_agent_id).unwrap_or_else(|| {
                 message.launch_request.as_ref().map_or(Ok(()), |request| {
@@ -369,18 +406,8 @@ impl AgentBusManager {
             }
         }
 
-        let changed_paths = self.record_actor_message_for_delivery(
-            &message.project_root,
-            &ActorMessageRecord {
-                actor_id: message.actor_id.clone(),
-                actor_name: message.actor_name.clone(),
-                text: message.text.clone(),
-                target_agent_ids: vec![message.target_agent_id.clone()],
-                event_id: message.event_id.clone(),
-                actor_intent: Some(message.intent.clone()),
-                origin: message.origin,
-            },
-        )?;
+        let changed_paths =
+            self.record_actor_message_for_delivery(&message.project_root, &message.record())?;
         violet::emit_room_changed(app, &message.project_root, "actor-message", changed_paths);
 
         let delivery = self.deliver_to_terminal(app, pty, &message);
@@ -426,6 +453,92 @@ impl AgentBusManager {
             skipped_reason: None,
             duplicate: false,
         })
+    }
+
+    /// The message's own room row plus the row that marks it undelivered.
+    fn record_held_by_solo(&self, message: &ActorMessage) -> Result<(Vec<PathBuf>, String)> {
+        let target = resolve_agent_identity(&message.project_root, &message.target_agent_id)?;
+        let note = solo::held_note(&target.aka);
+        let mut changed_paths =
+            self.record_actor_message_for_delivery(&message.project_root, &message.record())?;
+        changed_paths.extend(self.record_actor_message(
+            &message.project_root,
+            &message.solo_marker(solo::held_event_id(&message.event_id), solo::HELD_INTENT, note.clone()),
+        )?);
+        Ok((changed_paths, note))
+    }
+
+    /// Delivers one message Solo mode held back, ending Solo first if it is still on.
+    pub(crate) fn release_from_solo(
+        &self,
+        app: &AppHandle,
+        project_root: &Path,
+        event_id: &str,
+    ) -> Result<AgentBusRetryDeliveryResult> {
+        let (result, changed_paths) = self.release_from_solo_with(project_root, event_id, |mut message| {
+            message.launch_request = crate::resolve_project_agent_launch(
+                &app.state::<IntegrationManager>(),
+                Some(&path_string(project_root)),
+                &message.target_agent_id,
+            )
+            .ok();
+            self.deliver_to_terminal(app, &app.state::<PtyManager>(), &message)
+        })?;
+        if !changed_paths.is_empty() {
+            violet::emit_room_changed(app, project_root, "actor-message", changed_paths);
+        }
+        Ok(result)
+    }
+
+    fn release_from_solo_with(
+        &self,
+        project_root: &Path,
+        event_id: &str,
+        deliver: impl FnOnce(ActorMessage) -> Result<()>,
+    ) -> Result<(AgentBusRetryDeliveryResult, Vec<PathBuf>)> {
+        // Held through the delivery: a second click waits here, then finds the marker.
+        let _guard = self.solo_release.lock().map_err(|_| anyhow!("solo release lock poisoned"))?;
+        let original = violet::read_actor_message(project_root, event_id)
+            .map_err(|err| anyhow!(err))?
+            .ok_or_else(|| anyhow!("message not found in the room: {event_id}"))?;
+        let target_agent_id = original
+            .target_agent_ids
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow!("message has no target: {event_id}"))?;
+        let mut result = AgentBusRetryDeliveryResult {
+            event_id: event_id.into(),
+            target_agent_id: target_agent_id.clone(),
+            submitted: true,
+            skipped_reason: None,
+        };
+        let released_id = solo::released_event_id(event_id);
+        if violet::actor_event_exists(project_root, &released_id).map_err(|err| anyhow!(err))? {
+            return Ok((result, Vec::new()));
+        }
+        solo::set(&agent_cwd(project_root, &target_agent_id), false).map_err(|err| anyhow!(err))?;
+        let message = ActorMessage {
+            project_root: project_root.to_path_buf(),
+            // Solo only ever holds back these two kinds.
+            origin: if original.agent_id == "bbs" { MessageOrigin::Bbs } else { MessageOrigin::A2a },
+            actor_name: original.agent_display_name.unwrap_or_else(|| original.agent_id.clone()),
+            actor_id: original.agent_id,
+            target_agent_id,
+            intent: original.actor_intent.unwrap_or_else(|| "message".into()),
+            text: original.text,
+            event_id: event_id.into(),
+            dedupe_key: None,
+            launch_request: None,
+            terminal_timing: None,
+            soul_eligibility: None,
+        };
+        let marker = message.solo_marker(released_id, solo::RELEASED_INTENT, solo::RELEASED_NOTE.into());
+        if let Err(error) = deliver(message) {
+            result.submitted = false;
+            result.skipped_reason = Some(crate::violet::ownership::display_error(&error));
+            return Ok((result, Vec::new()));
+        }
+        Ok((result, self.record_actor_message(project_root, &marker)?))
     }
 
     pub(crate) fn record_actor_notice(
@@ -947,6 +1060,8 @@ pub fn run_cli() -> Result<()> {
             let path = install_cli_shim()?;
             println!("{}", path.display());
         }
+        // Run by the harness hooks Kota installs; not for people, so not in the usage.
+        "hook-status" => crate::harness_hooks::report(args.first().map(String::as_str)),
         _ => {
             print_cli_usage();
             bail!("unknown kota-agent-bus command: {command}");
@@ -1007,6 +1122,9 @@ fn cli_send(
         }
     }
     let dir = crate::cli_identity::resolve(cwd, &env)?;
+    if solo::caller_is_on(cwd, &env) {
+        bail!(solo::BUS_FROM_SOLO);
+    }
     let (project_root, sender_agent_id, sender_name) = if let Some(dir) = dir {
         let project_root = flag_project_root
             .filter(|v| !v.trim().is_empty())
@@ -1072,6 +1190,12 @@ fn cli_send(
         dedupe_key: event_id.clone(),
     };
     enqueue_dispatch(&project_root, &request)?;
+    // Queued all the same: the App shows it in the room, marked undelivered.
+    let sender_is_agent = resolve_agent_identity(&project_root, &request.sender_agent_id).is_ok();
+    let origin = MessageOrigin::for_actor(sender_is_agent, &request.sender_agent_id, request.intent.trim());
+    if held_by_solo(origin, &project_root, &request.target) {
+        bail!(solo::bus_to_solo(&resolve_agent_identity(&project_root, &request.target)?.aka));
+    }
     Ok(event_id)
 }
 
@@ -1277,11 +1401,19 @@ fn agent_aka_from_display_name(display_name: &str) -> String {
     without_bunshin.to_string()
 }
 
+fn agent_cwd(project_root: &Path, agent_id: &str) -> PathBuf {
+    project_root.join(".agent-workspaces").join(agent_id)
+}
+
+/// Solo mode holds back teammates and BBS mentions. The user, Ember and the
+/// other system senders still get through.
+fn held_by_solo(origin: MessageOrigin, project_root: &Path, target_agent_id: &str) -> bool {
+    matches!(origin, MessageOrigin::A2a | MessageOrigin::Bbs)
+        && solo::is_on(&agent_cwd(project_root, target_agent_id))
+}
+
 fn agent_yaml_path(project_root: &Path, agent_id: &str) -> Option<PathBuf> {
-    let path = project_root
-        .join(".agent-workspaces")
-        .join(agent_id)
-        .join("agent.yaml");
+    let path = agent_cwd(project_root, agent_id).join("agent.yaml");
     path.is_file().then_some(path)
 }
 
@@ -1930,6 +2062,123 @@ mod ownership_delivery_tests {
         assert!(dispatch_delivered_dir(&root).join("fixture.json").exists());
         let room = violet::read_cache(&root, serde_json::from_value(serde_json::json!({})).unwrap()).unwrap();
         assert_eq!(room.messages.iter().filter(|item| item.native_event_id.as_deref() == Some(message.event_id.as_str())).count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn solo_fixture() -> (PathBuf, impl Fn(&str, &str) -> ActorMessage) {
+        let root = std::env::temp_dir().join(format!("kota-bus-solo-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("workspace.json"), r#"{"projectId":"cedar-project"}"#).unwrap();
+        for (id, name) in [("agent-iris", "Iris"), ("agent-moss", "Moss")] {
+            fs::create_dir_all(agent_cwd(&root, id)).unwrap();
+            fs::write(agent_cwd(&root, id).join("agent.yaml"), format!("id: {id}\ndisplay-name: {name} v. cedar\n")).unwrap();
+        }
+        let project_root = root.clone();
+        let message = move |actor: &str, event: &str| {
+            let intent = match actor { "bbs" => "bbs-thread", "ember" => "reminder", _ => "handoff" };
+            ActorMessage {
+                project_root: project_root.clone(), actor_id: actor.into(), actor_name: actor.into(),
+                target_agent_id: "agent-iris".into(), intent: intent.into(), text: format!("synthetic {event}"),
+                event_id: event.into(), dedupe_key: Some(event.into()), launch_request: None, terminal_timing: None,
+                origin: MessageOrigin::for_actor(actor.starts_with("agent-"), actor, intent), soul_eligibility: None,
+            }
+        };
+        (root, message)
+    }
+
+    #[test]
+    fn cli_send_refuses_a_solo_sender_and_tells_the_sender_about_a_solo_target() {
+        let (root, _) = solo_fixture();
+        let send = |from: &str, to: &str| cli_send(
+            &["--to".into(), to.into()], Some(&agent_cwd(&root, from)), |_| None, || Ok("synthetic".into()),
+        );
+        let queued = || fs::read_dir(dispatch_outbox_dir(&root)).map_or(0, |entries| entries.count());
+        solo::set(&agent_cwd(&root, "agent-iris"), true).unwrap();
+
+        // From a Solo agent: nothing leaves, also when it runs outside its workspace.
+        assert_eq!(send("agent-iris", "Moss").unwrap_err().to_string(), solo::BUS_FROM_SOLO);
+        let launched_for = |id: &str| {
+            let (id, cwd) = (id.to_string(), agent_cwd(&root, id).display().to_string());
+            let project = root.display().to_string();
+            move |key: &str| match key {
+                "KOTA_PROJECT_ROOT" => Some(project.clone()),
+                "KOTA_AGENT_ID" => Some(id.clone()),
+                "KOTA_AGENT_CWD" => Some(cwd.clone()),
+                _ => None,
+            }
+        };
+        let args = ["--to".into(), "Moss".into()];
+        let error = cli_send(&args, None, launched_for("agent-iris"), || Ok("synthetic".into())).unwrap_err();
+        assert_eq!(error.to_string(), solo::BUS_FROM_SOLO);
+        assert_eq!(queued(), 0);
+
+        // To a Solo agent: queued for the room, and the sender hears about it.
+        assert_eq!(send("agent-moss", "Iris").unwrap_err().to_string(), solo::bus_to_solo("Iris"));
+        assert_eq!(queued(), 1);
+        // Ember and agents of other projects get through, so they hear nothing.
+        let to_solo = ["--to".into(), "Iris".into()];
+        for outsider in ["ember", "agent-of-another-project"] {
+            cli_send(&to_solo, None, launched_for(outsider), || Ok("synthetic".into())).unwrap();
+        }
+        assert_eq!(queued(), 3);
+        solo::set(&agent_cwd(&root, "agent-iris"), false).unwrap();
+        send("agent-moss", "Iris").unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn solo_holds_back_teammates_and_bbs_until_one_release_delivers_once() {
+        let (root, message) = solo_fixture();
+        let manager = AgentBusManager::default();
+        let (bus, mut bbs) = (message("agent-moss", "agentbus-one"), message("bbs", "bbs-mention:two"));
+        // Longer than any preview or overflow limit: a release must deliver all of it.
+        bbs.text = format!("{}end", "synthetic 长正文 ".repeat(2_500));
+        assert!(bbs.text.chars().count() > 20_000);
+        let held = |origin| held_by_solo(origin, &root, "agent-iris");
+        assert!(!held(bus.origin) && !held(bbs.origin));
+        solo::set(&agent_cwd(&root, "agent-iris"), true).unwrap();
+        assert!(held(bus.origin) && held(bbs.origin));
+        for (actor, intent) in [("ember", "reminder"), ("laughing-man", "telegram"), ("violet", "dream"), ("bartender", "conflict")] {
+            assert!(!held(MessageOrigin::for_actor(false, actor, intent)), "{actor}");
+        }
+
+        for held in [&bus, &bbs] {
+            manager.record_held_by_solo(held).unwrap();
+            let row = |id: &str| violet::read_actor_message(&root, id).unwrap().unwrap();
+            assert_eq!(row(&held.event_id).text, held.text);
+            let marker = row(&solo::held_event_id(&held.event_id));
+            assert_eq!(marker.text, "Not delivered: Iris is in Solo mode.");
+            assert_eq!(marker.actor_intent.as_deref(), Some(solo::HELD_INTENT));
+        }
+
+        // A failed delivery ends Solo and leaves the message releasable.
+        let (failed, changed) = manager.release_from_solo_with(&root, &bbs.event_id, |_| bail!("not running")).unwrap();
+        assert!(!failed.submitted && changed.is_empty());
+        assert!(!solo::is_on(&agent_cwd(&root, "agent-iris")));
+        let delivered = Cell::new(0);
+        for _ in 0..2 {
+            let (result, _) = manager.release_from_solo_with(&root, &bbs.event_id, |released| {
+                delivered.set(delivered.get() + 1);
+                assert_eq!((released.actor_id, released.intent, released.text), (bbs.actor_id.clone(), bbs.intent.clone(), bbs.text.clone()));
+                assert_eq!((released.event_id, released.origin), (bbs.event_id.clone(), MessageOrigin::Bbs));
+                Ok(())
+            }).unwrap();
+            assert!(result.submitted);
+        }
+        assert_eq!(delivered.get(), 1);
+        // Only the released message is delivered; the other one stays held back.
+        assert!(!violet::actor_event_exists(&root, &solo::released_event_id(&bus.event_id)).unwrap());
+
+        // One sender's markers carry the same text moments apart; the room keeps every one.
+        solo::set(&agent_cwd(&root, "agent-iris"), true).unwrap();
+        let second = message("agent-moss", "agentbus-three");
+        manager.record_held_by_solo(&second).unwrap();
+        for held in [&bus, &second] {
+            manager.release_from_solo_with(&root, &held.event_id, |_| Ok(())).unwrap();
+        }
+        let room = violet::read_cache(&root, serde_json::from_value(serde_json::json!({})).unwrap()).unwrap();
+        let markers = |intent: &str| room.messages.iter().filter(|row| row.actor_intent.as_deref() == Some(intent)).count();
+        assert_eq!((markers(solo::HELD_INTENT), markers(solo::RELEASED_INTENT)), (3, 3));
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -4,9 +4,11 @@ import { TopBar } from './chrome/TopBar';
 import { Stage } from './chrome/Stage';
 import { DEFAULT_ROOM_VIEW, getRoom, type RoomTheme, type RoomView } from './lib/room-layout';
 import { RightColumn, type DreamProjectTarget } from './chrome/RightColumn';
-import type { ComposerAttachment, InputBarHandle } from './chrome/InputBar';
+import { agentAka, type ComposerAttachment, type InputBarHandle } from './chrome/InputBar';
 import { RoomComposer } from './chrome/RoomComposer';
 import { ComposerModelControl } from './chrome/ComposerModelControl';
+import { ComposerModelNote } from './chrome/ComposerModelNote';
+import { ComposerShellControl } from './chrome/ComposerShellControl';
 import { Hearth, isCenterpiece, type Centerpiece } from './chrome/Hearth';
 import { HotMemoryPopup } from './popups/HotMemoryPopup';
 import { RowPopup } from './popups/RowPopup';
@@ -45,6 +47,8 @@ import {
   useAgentRuntime,
   type AgentRuntimeExitContext,
 } from './hooks/useAgentRuntime';
+import { useShellSwitch } from './hooks/useShellSwitch';
+import { promptIsIdle, useLatestReply } from './hooks/useLatestReply';
 import { LocalWorkbenchHost } from './chrome/LocalWorkbenchHost';
 import { EMPTY_LOCAL_QUEUE_GUARDS, localQueueGuardKey } from './lib/local-queue';
 import { KOTA_LOCAL_ENABLED, localInputTargets, submitLocal, type LocalComposerInput } from './lib/local-rpc';
@@ -108,6 +112,8 @@ import {
   deleteWhiteboardCanvasPage,
   saveWhiteboardCanvas,
   saveWhiteboardCanvasSnapshot,
+  agentBusSoloRelease,
+  setProjectAgentSolo,
   setVioletPrivacy,
   supportedShellsStatus,
   terminalEnhancementStatus,
@@ -140,7 +146,7 @@ import { avatarClassForId, refreshUserHeroAvatars } from './lib/hero-avatars';
 import { emitVioletComposerSent, emitVioletComposerDelivery, recordVioletComposerTemporalGap, violetComposerSentHistory } from './chrome/violet-room-events';
 import { useDanceSettings, danceErrorText } from './lib/dance-settings';
 import { prepareDanceDelivery, type DanceComposerDraft, type DanceDelivery } from './lib/dance-composer';
-import { sortVioletMessages } from './chrome/VioletRoomPanel';
+import { isSoloMarker, sortVioletMessages } from './chrome/VioletRoomPanel';
 import { reconcileVioletComposerAfterAgentExit } from './chrome/violet-composer-exit';
 import { formatAgentPromptInput, normalizeAgentPromptPayload } from './lib/agent-prompt';
 import { mintProjectAgentId } from './lib/project-agent-ids';
@@ -362,7 +368,7 @@ function latestVioletMessageTimestamp(messages: readonly VioletChatMessage[]): s
 }
 
 function isUnreadVioletMessage(message: VioletChatMessage): boolean {
-  return message.role === 'assistant' && message.kind === 'message' && message.agentId !== 'user';
+  return message.role === 'assistant' && message.kind === 'message' && message.agentId !== 'user' && !isSoloMarker(message);
 }
 
 function unreadAgentIdsForMessages(
@@ -521,6 +527,8 @@ function projectAgentDetailToWorkingHero(detail: ProjectAgentDetail): WorkingHer
     name: detail.displayName,
     nameFields: detail.nameFields,
     record: detail.effort ? `${detail.model} / ${detail.effort}` : detail.model,
+    model: detail.model,
+    effort: detail.effort,
     avatarId: detail.avatarId,
     avatarClass: avatarClassForId(detail.avatarId, detail.provider || detail.cli),
   };
@@ -1056,6 +1064,7 @@ export function App() {
   );
   const workingHeroShellsRef = useRef<readonly SupportedShellStatus[] | null>(null);
   const [agentInstances, setAgentInstances] = useState<Record<AgentId, WorkingHero>>({});
+  const [soloAgents, setSoloAgents] = useState<ReadonlySet<AgentId>>(EMPTY_AGENT_SET);
   const [projectAgentIdentities, setProjectAgentIdentities] = useState<ProjectAgentIdentity[]>([]);
   const [agentRecords, setAgentRecords] = useState<Record<AgentId, ProjectAgentRecord>>({});
   const agentRecordsRef = useRef(agentRecords);
@@ -1949,6 +1958,8 @@ export function App() {
     agentId: AgentId;
     nonce: number;
   } | null>(null);
+  // A new object per click, so the same thread can be opened again.
+  const [bbsOpenRequest, setBbsOpenRequest] = useState<{ threadId: string | null } | null>(null);
   const [appForeground, setAppForeground] = useState(() => (
     typeof document === 'undefined' ||
     (document.visibilityState === 'visible' && document.hasFocus())
@@ -2307,6 +2318,36 @@ export function App() {
     focusComposerEndSoon();
   }, [focusComposerEndSoon]);
 
+  const markAgentSolo = useCallback((id: AgentId, solo: boolean) => {
+    setSoloAgents((prev) => {
+      if (prev.has(id) === solo) return prev;
+      const next = new Set(prev);
+      if (solo) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  const toggleSoloMode = useCallback(() => {
+    if (!targetAgent) return;
+    void setProjectAgentSolo({
+      projectRoot: projectAgentRoot,
+      agentId: targetAgent,
+      solo: !soloAgents.has(targetAgent),
+    }).then((solo) => markAgentSolo(targetAgent, solo)).catch((err) => {
+      console.warn('Failed to change Solo mode', err);
+    });
+    focusComposerSoon();
+  }, [focusComposerSoon, markAgentSolo, projectAgentRoot, soloAgents, targetAgent]);
+  const releaseSolo = useCallback(async (eventId: string) => {
+    try {
+      const result = await agentBusSoloRelease({ projectRoot: violetProjectRoot, eventId });
+      markAgentSolo(result.targetAgentId as AgentId, false);
+      if (!result.submitted) console.warn('Failed to deliver after Solo mode', result.skippedReason);
+    } catch (err) {
+      console.warn('Failed to deliver after Solo mode', err);
+    }
+  }, [markAgentSolo, violetProjectRoot]);
+  const openBbsThread = useCallback((threadId: string | null) => setBbsOpenRequest({ threadId }), []);
   const persistAgentPrivacy = useCallback((id: AgentId, isPrivate: boolean) => {
     void setVioletPrivacy({
       projectRoot: projectAgentRoot,
@@ -2949,13 +2990,14 @@ export function App() {
       upsertProjectAgentIdentity(prev, projectAgentIdentityFromDetail(detail))
     ));
     setAgentRecords((prev) => ({ ...prev, [detail.agentId]: detail.record }));
+    markAgentSolo(detail.agentId, !!detail.solo);
     setAgentInstances((prev) => {
       return {
         ...prev,
         [detail.agentId]: projectAgentDetailToWorkingHero(detail),
       };
     });
-  }, []);
+  }, [markAgentSolo]);
 
   useEffect(() => {
     if (!activeWorkspace) {
@@ -3087,6 +3129,10 @@ export function App() {
         setPrivateAgents((prev) => (
           new Set([...prev].filter((id) => snapshot.activeIds.includes(id)))
         ));
+        setSoloAgents((prev) => new Set(snapshot.activeIds.filter((id) => {
+          const detail = snapshot.detailsById.get(id);
+          return detail ? detail.solo : prev.has(id);
+        })));
         return true;
       };
 
@@ -3603,6 +3649,7 @@ export function App() {
       templateId: source ? undefined : templateId,
       name: displayName,
       nameFields,
+      ...(profile && { model: profile.model, effort: profile.effort }),
     };
     const ok = await handleRecruitTest(
       agentId,
@@ -3888,6 +3935,25 @@ export function App() {
     placeRecruitedAgent,
     refreshFileTree,
   ]);
+
+  const startFreshInPlace = useCallback(async (id: AgentId) => {
+    if (!await performStartFreshSession(id)) return false;
+    refreshFileTree();
+    return true;
+  }, [performStartFreshSession, refreshFileTree]);
+  const { startingShell, switchShell } = useShellSwitch({
+    projectRoot: projectAgentRoot, status: agentRuntime.status, live: agentRuntime.liveAgents, onSaved: applyProjectAgentDetail, startFresh: startFreshInPlace,
+  });
+  const latestReply = useLatestReply(violetProjectRoot, agentRuntime.status);
+  const targetShell = targetAgent ? agentInstances[targetAgent]?.cli ?? agentMeta[targetAgent]?.provider ?? (isLocalAgent(targetAgent) ? 'kota-local' : null) : null;
+
+  /** Types the command where it lands in an idle prompt, without Enter. Anywhere else the terminal is only opened. */
+  const openTerminalWith = (id: AgentId, shell: string, command?: string) => {
+    if (agentsHydrating) return;
+    const idle = !startingShell(id) && promptIsIdle(agentRuntime, id, shell);
+    openAgentTerminalFromMenu(id);
+    if (command && idle) void agentRuntime.send(id, command);
+  };
 
   const handleSeatDblClick = useCallback((id: AgentId) => {
     if (agentsHydrating) return;
@@ -4648,6 +4714,9 @@ export function App() {
                     chatFilterOpenRequest={chatFilterOpenRequest}
                     privateAgents={effectivePrivateAgents}
                     privacyControlsEnabled={PRIVATE_CHAT_UI_ENABLED}
+                    soloAgents={soloAgents}
+                    onReleaseSolo={releaseSolo}
+                    onOpenBbsThread={openBbsThread}
                     onOpenAgent={handleSeatClick}
                     onOpenRibbonAgent={handleRibbonAgentClick}
                     onDblClickAgent={handleSeatDblClick}
@@ -4709,6 +4778,8 @@ export function App() {
                         broadcastPrivacyInfo={PRIVATE_CHAT_UI_ENABLED ? broadcastPrivacyInfo : undefined}
                         privacyMode={currentTargetPrivate}
                         privacyControlsEnabled={PRIVATE_CHAT_UI_ENABLED}
+                        soloMode={!!targetAgent && soloAgents.has(targetAgent)}
+                        onSoloToggle={agentsHydrating ? undefined : toggleSoloMode}
                         quoteProjectRoot={violetProjectRoot}
                         onBroadcastToggle={openTargetPicker}
                         onPrivacyToggle={PRIVATE_CHAT_UI_ENABLED ? togglePrivacyMode : undefined}
@@ -4717,9 +4788,17 @@ export function App() {
                         onHasDraftChange={handleRoomComposerHasDraftChange}
                         onPasteImage={handlePasteComposerImage}
                         onMaterializeAttachments={handleMaterializeComposerAttachments}
-                        modelControls={!danceEnabled && targetAgent && violetProjectRoot && isLocalAgent(targetAgent) ?
-                          <ComposerModelControl key={`${violetProjectRoot}:${targetAgent}`} projectRoot={violetProjectRoot}
-                            agentId={targetAgent} name={agentMeta[targetAgent]?.name ?? targetAgent} /> : null}
+                        modelControls={!danceEnabled && targetAgent && violetProjectRoot && targetShell ?
+                          <div className="composer-shell-controls">
+                            <ComposerShellControl key={`shell:${violetProjectRoot}:${targetAgent}`} shell={targetShell}
+                              name={agentMeta[targetAgent]?.name ?? targetAgent} starting={startingShell(targetAgent)} disabled={agentsHydrating}
+                              onSwitch={(shell, local) => switchShell(targetAgent, targetShell, shell, local)} onFocusComposer={focusComposerSoon} />
+                            {targetShell !== 'kota-local' && !isLocalAgent(targetAgent) && <ComposerModelNote key={`model:${violetProjectRoot}:${targetAgent}`} name={agentAka(agentMeta[targetAgent]?.name ?? targetAgent)} shell={targetShell}
+                              saved={agentInstances[targetAgent]} reply={startingShell(targetAgent) ? null : latestReply(targetAgent, targetShell)}
+                              onOpenTerminal={command => openTerminalWith(targetAgent, targetShell, command)} />}
+                            {isLocalAgent(targetAgent) && <ComposerModelControl key={`${violetProjectRoot}:${targetAgent}`} projectRoot={violetProjectRoot}
+                              agentId={targetAgent} name={agentMeta[targetAgent]?.name ?? targetAgent} />}
+                          </div> : null}
                         onWhiteboardOpen={toggleWhiteboard}
                         onFocus={() => setTerminalFocusedAgent(null)}
                       />
@@ -4743,6 +4822,7 @@ export function App() {
               dreamWorkingAgentIds={globalWorkingAgentIds}
               workingStartedAt={activeWorkingStartedAt}
               onDreamingStatusAgentsChange={handleDreamingStatusAgentsChange}
+              bbsOpenRequest={bbsOpenRequest}
               roomAgents={shortcutTargetAgents}
               dreamProjects={dreamProjects}
               resolveDreamProjects={resolveDreamProjects}

@@ -211,6 +211,14 @@ struct KotaInput {
     content: JsonValue,
 }
 
+impl KotaInput {
+    fn projects_to_room(&self, scope: &KotaLocalScope) -> bool {
+        self.target_agent_id == scope.agent_id
+            && (self.custom_type == KOTA_USER_CUSTOM_TYPE
+                || self.content.as_str().and_then(crate::solo_note::split_inline).is_some())
+    }
+}
+
 struct LocalEntry<'a> {
     id: String,
     parent_id: Option<String>,
@@ -293,7 +301,7 @@ pub(crate) fn ingest_entries(
     })?
 }
 
-/// Live Pi events. Only a consumed `kota.user` input, runtime faults and run
+/// Live Pi events. Only consumed room inputs, runtime faults and run
 /// boundaries matter; streaming deltas are ignored without touching disk. A
 /// model failure is not taken from here: Pi persists every failed attempt, so
 /// the final one arrives as a durable entry (`auto_retry_end` would repeat
@@ -305,8 +313,7 @@ pub(crate) fn record_live_event(
     check_scope(scope)?;
     let event_type = json_string(event, &["type"]).unwrap_or_default();
     let relevant = match event_type.as_str() {
-        "message_end" => kota_input_from(event)
-            .is_some_and(|input| input.custom_type == KOTA_USER_CUSTOM_TYPE),
+        "message_end" => kota_input_from(event).is_some_and(|input| input.projects_to_room(scope)),
         "compaction_end" => compaction_fault_text(event).is_some(),
         "extension_error" => !is_kota_queue_command_error(event),
         "agent_start" | "auto_retry_start" | "agent_settled" => true,
@@ -926,8 +933,8 @@ fn continues_conversation(entry: &LocalEntry<'_>) -> bool {
 }
 
 /// A consumed `kota.user` input becomes a room user record shaped like a PTY
-/// native user prompt, stamped with the original input time. Other Kota
-/// inputs already have their actor bubble and only confirm receipts.
+/// native user prompt, stamped with the original input time. Actor inputs
+/// only pass through to project a Solo note. The usual filter drops the frame.
 fn user_input_events(
     context: &LocalContext,
     scope: &KotaLocalScope,
@@ -935,7 +942,7 @@ fn user_input_events(
     fallback_timestamp: &str,
     outcome: &mut KotaLocalIngestOutcome,
 ) -> Vec<NativeEvent> {
-    if input.custom_type != KOTA_USER_CUSTOM_TYPE || input.target_agent_id != scope.agent_id {
+    if !input.projects_to_room(scope) {
         return Vec::new();
     }
     if input.private {

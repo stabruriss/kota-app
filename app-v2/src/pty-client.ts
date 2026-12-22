@@ -18,6 +18,7 @@ import type {
   TranslateResult,
 } from './types/smart-terminal';
 import {
+  HARNESS_HOOKS_DISABLED,
   agentExitTopic,
   agentOutputTopic,
   agentStatusTopic,
@@ -67,6 +68,7 @@ const BARTENDER_SYNC_PROGRESS_EVENT = 'bartender-sync-progress';
 const BARTENDER_STATUS_CHANGED_EVENT = 'bartender-status-changed';
 const SYSTEM_LOAD_SAMPLE_EVENT = 'system-load://sample';
 const MOCK_TERMINAL_ENHANCEMENT_KEY = 'kota-v2.ghostty-terminal-enhancement';
+const MOCK_HARNESS_HOOKS_KEY = 'kota-v2.harness-hooks';
 
 interface SpawnSmartPtyOptions {
   cwd?: string;
@@ -101,6 +103,7 @@ interface MockState {
 }
 
 const agentWorkListeners = new Map<string, Set<AgentWorkListener>>();
+let hooksDisabledAt = -1;
 
 export interface TerminalEnhancementStatus {
   ghosttyTerminalEnhancementEnabled: boolean;
@@ -280,7 +283,7 @@ const loadedVioletMessages = new Map<string, VioletChatMessage[]>();
 export function peekVioletRoomMessages(projectRoot: string): readonly VioletChatMessage[] {
   return loadedVioletMessages.get(projectRoot) ?? [];
 }
-function emitVioletRoomSynced(request: VioletRoomRequest, state: VioletRoomState): void {
+function emitVioletRoomSynced(request: VioletRoomRequest, state: VioletRoomState, startedAt: number): void {
   if (typeof window === 'undefined') return;
   if (request.projectRoot) {
     const merged = new Map((loadedVioletMessages.get(request.projectRoot) ?? []).map(message => [message.id, message]));
@@ -290,7 +293,7 @@ function emitVioletRoomSynced(request: VioletRoomRequest, state: VioletRoomState
     if (loadedVioletMessages.size > 8) loadedVioletMessages.delete(loadedVioletMessages.keys().next().value!);
   }
   window.dispatchEvent(new CustomEvent<VioletRoomSyncedEvent>(VIOLET_ROOM_SYNCED_EVENT, {
-    detail: { request, state },
+    detail: { request, state, startedAt },
   }));
 }
 
@@ -769,6 +772,35 @@ export async function saveTerminalEnhancement(
     // Best-effort in browser-dev mode.
   }
   return terminalEnhancementStatus();
+}
+
+/** Whether Kota reads harness status through hooks. On unless it was turned off. */
+export async function harnessHooksStatus(): Promise<{ enabled: boolean }> {
+  if (useTauriRuntime()) return invoke<{ enabled: boolean }>('harness_hooks_status');
+  try {
+    return { enabled: window.localStorage.getItem(MOCK_HARNESS_HOOKS_KEY) !== 'false' };
+  } catch {
+    return { enabled: true };
+  }
+}
+
+export async function saveHarnessHooks(enabled: boolean): Promise<{ enabled: boolean }> {
+  let status = { enabled };
+  if (useTauriRuntime()) {
+    status = await invoke<{ enabled: boolean }>('harness_hooks_save', { request: { enabled } });
+  } else {
+    try {
+      window.localStorage.setItem(MOCK_HARNESS_HOOKS_KEY, String(enabled));
+    } catch {
+      // Best-effort in browser-dev mode.
+    }
+  }
+  // A silent seat may have no native events to replay after the switch is off.
+  if (!status.enabled) {
+    hooksDisabledAt = performance.now();
+    window.dispatchEvent(new CustomEvent(HARNESS_HOOKS_DISABLED));
+  }
+  return status;
 }
 
 // ─────────────────────────────────────────── Agent PTY (M6.A) ───
@@ -1651,9 +1683,20 @@ export interface VioletSourceStatus {
   error?: string | null;
 }
 
+/** The model an agent's running harness last reported through its hook. */
+export interface VioletHookModel {
+  agentId: string;
+  shell: string;
+  at: string;
+  model: string;
+  effort?: string;
+}
+
 export interface VioletRoomState {
   messages: VioletChatMessage[];
   sources: VioletSourceStatus[];
+  /** At most one per agent in `sources`. An agent without one has no hook value. */
+  hookModels?: VioletHookModel[];
   workEvents?: AgentWorkStateEvent[];
   agentBusReceipts?: AgentBusReceipt[];
   localPendingDeliveries?: LocalPendingDelivery[];
@@ -1710,6 +1753,8 @@ export interface VioletRoomChangedEvent {
 export interface VioletRoomSyncedEvent {
   request: VioletRoomRequest;
   state: VioletRoomState;
+  /** `performance.now()` when the sync was asked for: it may finish after an agent restarted and still describe the old session. */
+  startedAt: number;
 }
 
 export interface VioletPrivacyRequest {
@@ -1961,6 +2006,7 @@ export interface ProjectAgentDetail {
   appliedToSession?: boolean;
   agentYamlPath: string;
   status: 'active' | 'archived' | string;
+  solo?: boolean;
   archivedAt?: string | null;
   inviteEligibility: ProjectAgentInviteEligibility;
   record: ProjectAgentRecord;
@@ -1989,6 +2035,8 @@ export interface ProjectAgentSaveRequest extends ProjectAgentRequest {
   shellRevision?: string;
   autoRoute?: AutoRouteGroup | null;
   enableAutoString?: boolean;
+  /** Quick switch: take the model and effort this agent last had on `provider` instead of the ones sent. */
+  restoreShell?: boolean;
   provider?: string;
   displayName: string;
   nameFields?: ProjectAgentNameFieldsPayload | null;
@@ -2482,6 +2530,13 @@ export async function agentBusRetryDelivery(
   return invoke<AgentBusRetryDeliveryResult>('agent_bus_retry_delivery', { request });
 }
 
+/** Delivers one bus or BBS message that Solo mode held back, ending the target's Solo mode first. */
+export async function agentBusSoloRelease(
+  request: { projectRoot?: string | null; eventId: string },
+): Promise<AgentBusRetryDeliveryResult> {
+  return invoke<AgentBusRetryDeliveryResult>('agent_bus_solo_release', { request });
+}
+
 export async function emberScheduleState(
   request: EmberScheduleStateRequest,
 ): Promise<EmberScheduleState> {
@@ -2878,6 +2933,8 @@ export async function fileImageDataUrl(path: string): Promise<string> {
 export interface VioletFileRefRequest {
   projectRoot?: string | null;
   path: string;
+  /** The agent whose room row holds the reference; its own folder is tried last. */
+  senderAgentId?: string;
 }
 
 export interface VioletFileRefResolveResult {
@@ -3398,6 +3455,7 @@ function mockWorkspaceFileDiff(request: WorkspaceFileDiffRequest): WorkspaceFile
 export async function syncVioletRoom(
   request: VioletRoomRequest = {},
 ): Promise<VioletRoomState> {
+  const startedAt = performance.now();
   if (!useTauriRuntime()) {
     const now = new Date().toISOString();
     const state = {
@@ -3422,12 +3480,16 @@ export async function syncVioletRoom(
       chathistoryDir: `${request.projectRoot || '/tmp/kota-dev'}/project-memory/chathistory`,
       syncedAt: now,
     };
-    emitVioletRoomSynced(request, state);
+    emitVioletRoomSynced(request, state, startedAt);
     return state;
   }
   const state = await invoke<VioletRoomState>('violet_room_sync', { request });
+  // An in-flight sync must not reapply an exemption cleared by the switch.
+  if (startedAt <= hooksDisabledAt) {
+    for (const event of state.workEvents ?? []) delete event.hookTurnOpen;
+  }
   emitVioletWorkEvents(state);
-  emitVioletRoomSynced(request, state);
+  emitVioletRoomSynced(request, state, startedAt);
   return state;
 }
 
@@ -3993,6 +4055,14 @@ export async function clearProjectAgentSessionMetadata(
     return { ...detail, sessionId: null, sessionSource: null };
   }
   return invoke<ProjectAgentDetail>('project_agent_clear_session_metadata', { request });
+}
+
+/** Turns Solo mode on or off for one agent and returns the state now saved. */
+export async function setProjectAgentSolo(
+  request: ProjectAgentRequest & { solo: boolean },
+): Promise<boolean> {
+  if (!useTauriRuntime()) return request.solo;
+  return invoke<boolean>('project_agent_set_solo', { request });
 }
 
 export async function saveProjectAgentDetail(

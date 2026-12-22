@@ -313,6 +313,9 @@ export interface StageProps {
   chatFilterOpenRequest?: { agentId: AgentId; nonce: number } | null;
   privateAgents?: ReadonlySet<AgentId>;
   privacyControlsEnabled?: boolean;
+  soloAgents?: ReadonlySet<AgentId>;
+  onReleaseSolo?: (eventId: string) => Promise<void>;
+  onOpenBbsThread?: (threadId: string | null) => void;
   onOpenAgent: (id: AgentId) => void;
   onOpenRibbonAgent?: (id: AgentId) => void;
   onTogglePrivacyAgent?: (id: AgentId) => void;
@@ -390,6 +393,9 @@ export function Stage({
   chatFilterOpenRequest,
   privateAgents,
   privacyControlsEnabled = false,
+  soloAgents,
+  onReleaseSolo,
+  onOpenBbsThread,
   onOpenAgent,
   onOpenRibbonAgent,
   onTogglePrivacyAgent,
@@ -947,6 +953,9 @@ export function Stage({
               onOpenAgentTerminal={onOpenAgentTerminal}
               onOpenLocalWorkbench={onOpenLocalWorkbench}
               localQueueGuards={localQueueGuards}
+              soloAgents={soloAgents}
+              onReleaseSolo={onReleaseSolo}
+              onOpenBbsThread={onOpenBbsThread}
               onRefreshAgentSession={onRefreshAgentSession}
               onRetryComposerMessage={onRetryComposerMessage}
               onQuoteMessage={onQuoteMessage}
@@ -1011,6 +1020,7 @@ export function Stage({
           offTable={offTable}
           targetAgent={targetAgent}
           privateAgents={privacySet}
+          soloAgents={soloAgents}
           chatFilterActive={chatFilterEffectiveActive}
           chatFilterTargetAgents={chatFilterTargetIds}
           showAgentToAgentMessages={showAgentToAgentMessages}

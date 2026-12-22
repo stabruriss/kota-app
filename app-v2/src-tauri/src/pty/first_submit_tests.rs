@@ -98,7 +98,7 @@ fn message() -> PreparedSubmit {
     PreparedSubmit {
         input: "\u{1b}[200~hello from the bus\u{1b}[201~".into(),
         metadata_cwd: PathBuf::new(),
-        handoff: None,
+        notes: None,
         soul: None,
         native_before: None,
         clear_after_interrupt: false,
@@ -427,6 +427,57 @@ fn a_changed_session_file_is_a_delivery() {
     let (result, delivered) = fake.deliver(&message, &FAST);
     result.unwrap();
     assert_eq!(delivered, 1);
+}
+
+#[test]
+fn a_prompt_its_harness_tells_of_is_taken_and_any_other_report_changes_nothing() {
+    use crate::harness_hooks::{begin, tests::tell};
+    let seat = "agent-cedar-first";
+    let timing = Timing {
+        watch: Duration::from_secs(1),
+        ..FAST
+    };
+    let later = || Utc::now() + chrono::Duration::minutes(1);
+    let useless = |fake: &Fake| {
+        let memory = fake.dir.join("project-memory");
+        begin(&memory, seat, Some("codex"));
+        tell(&memory, seat, "codex", Utc::now()); // before this Enter
+        tell(&memory, seat, "claude", later());
+        tell(&memory, "agent-birch", "codex", later());
+        memory
+    };
+    // Nothing on the screen after Enter: the thirty-second watch.
+    let silent = "stty raw -echo; printf prompt; cat > /dev/null";
+    let fake_silent = fake(silent);
+    useless(&fake_silent);
+    let (result, delivered) = fake_silent.deliver(&message(), &timing);
+    assert_eq!(why(result), NotTaken::NoEcho);
+    assert_eq!(delivered, 0);
+    let fake_silent = fake(silent);
+    tell(&useless(&fake_silent), seat, "codex", later());
+    let (result, delivered) = fake_silent.deliver(&message(), &timing);
+    result.unwrap();
+    assert_eq!(delivered, 1);
+
+    // The session file has not moved after Enter: today's second Enter, unless the harness has told.
+    for (told, enters) in [(false, "\r\r"), (true, "\r")] {
+        let fake = fake(&format!("stty raw -echo; printf prompt; {SWALLOW} printf pasted; cat > \"$1/enters\""));
+        let memory = useless(&fake);
+        if told {
+            tell(&memory, seat, "codex", later());
+        }
+        let session = fake.dir.join("session.jsonl");
+        fs::write(&session, "{}\n").unwrap();
+        let message = PreparedSubmit {
+            native_before: NativeSessionMarker::read(session),
+            ..message()
+        };
+        let (result, delivered) = fake.deliver(&message, &FAST);
+        result.unwrap();
+        assert_eq!(delivered, 1);
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(fake.file("enters"), enters);
+    }
 }
 
 #[test]

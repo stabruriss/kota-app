@@ -1,0 +1,50 @@
+/* The target agent's shell, left of the Local model control. Rows reuse the model fan's place, tile and pill. */
+.composer-shell-controls { display:flex; flex:0 1 auto; flex-wrap:wrap; align-items:center; gap:0 16px; min-width:0; }
+.composer-shell-trigger { display:inline-flex; align-items:center; gap:6px; min-height:24px; padding:0; border:0; background:none; color:var(--text-3); font:9.5px/1.6 var(--font-mono); white-space:nowrap; cursor:pointer; }
+.composer-shell-trigger img { width:11px; height:11px; opacity:.62; }
+.composer-shell-trigger:hover,.composer-shell-trigger[aria-expanded=true] { color:var(--text-2); }
+.composer-shell-trigger:hover img,.composer-shell-trigger[aria-expanded=true] img { opacity:.9; }
+.composer-shell-trigger:focus-visible { outline:2px solid var(--brass-hi); outline-offset:3px; border-radius:3px; }
+.composer-shell-trigger:disabled { color:var(--text-2); cursor:default; }
+.composer-shell-trigger.starting img { animation:composer-shell-starting 1.1s ease-in-out infinite alternate; }
+@keyframes composer-shell-starting { from { opacity:.25; } to { opacity:1; } }
+
+.composer-shell-fan .composer-fan-item { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; touch-action:none; }
+.composer-shell-fan .composer-fan-provider img { width:20px; height:20px; pointer-events:none; }
+.composer-shell-fan .composer-fan-short { position:relative; display:flex; align-items:baseline; overflow:hidden; }
+.composer-shell-fan .composer-fan-position.hovered .composer-fan-short { opacity:1; }
+.composer-shell-name,.composer-shell-warning { position:relative; z-index:1; white-space:nowrap; }
+/* At rest a row is only its name. The warning opens with the press and folds away with the bar on release. */
+.composer-shell-warning { display:grid; grid-template-columns:0fr; color:#f2e3cf; font-size:11px; transition:grid-template-columns 130ms ease-out; }
+.composer-shell-warning>span { min-width:0; overflow:hidden; text-indent:9px; }
+.holding .composer-shell-warning { grid-template-columns:1fr; }
+.composer-shell-fill { position:absolute; inset:0; transform:translateX(-101%); background:linear-gradient(90deg,#5d4034,#8c5f4a); border-right:1px solid #f0c9a8b3; transition:transform 130ms ease-out; }
+.holding .composer-shell-fill { transition:none; }
+/* The focus ring is for the keyboard, and the bright edge marks the row that acts, not whatever a resting pointer covers. */
+.composer-shell-fan .composer-fan-item:focus-visible .composer-fan-provider { outline:0; }
+.composer-shell-fan.keys .composer-fan-item:focus .composer-fan-provider { outline:2px solid var(--brass-hi); outline-offset:2px; }
+.composer-shell-fan .composer-fan-item:hover .composer-fan-short { border-color:#6d706f9c; }
+.composer-shell-fan .composer-fan-item[aria-checked=true] .composer-fan-short { border-color:var(--copper-hi); }
+.composer-shell-fan .composer-fan-position.hovered .composer-fan-short { border-color:var(--brass-hi); }
+.composer-shell-fan .composer-fan-position .holding .composer-fan-short { border-color:#c9977b; }
+
+/* Read-only model label of a terminal shell. It wraps like the Local control, so a long name is never cut. */
+.composer-model-note { cursor:pointer; }
+.composer-model-note-kind { color:var(--text-4); }
+.composer-model-note:hover .composer-model-note-kind { color:var(--text-3); }
+.composer-model-note:focus-visible { outline:2px solid var(--brass-hi); outline-offset:3px; border-radius:3px; }
+.local-model-dialog:has(.composer-model-hint) { width:min(440px,100%); }
+.local-model-dialog:has(.composer-model-hint) .local-model-dialog-head { border-bottom:0; }
+.local-model-dialog:has(.composer-model-hint) h2 { line-height:1.4; }
+.local-model-dialog:has(.composer-model-hint) .local-model-title p { font-size:12px; color:var(--text-2); }
+.composer-model-hint { display:flex; gap:8px; margin-left:auto; }
+.composer-model-hint button { min-height:30px; padding:0 14px; border:1px solid var(--border-hi); border-radius:5px; background:none; color:var(--text-2); font:600 11px var(--font-sans); cursor:pointer; }
+.composer-model-hint button:hover { border-color:var(--brass-hi); color:var(--text); }
+.composer-model-hint .primary { background:var(--bg-surface); color:var(--text); }
+
+.composer-shell-empty { margin:0; padding:30px 20px 34px; text-align:center; font:11px/1.6 var(--font-sans); color:var(--text-3); }
+.composer-shell-empty strong { display:block; margin-bottom:12px; font:600 13px/1.5 var(--font-sans); color:var(--text); }
+.composer-shell-empty p { margin:-9px 0 15px; }
+.composer-shell-empty button { min-height:30px; padding:0 14px; border:1px solid var(--border-hi); border-radius:5px; background:var(--bg-surface); color:var(--text); font:600 11px var(--font-sans); cursor:pointer; }
+.composer-shell-empty button:hover { border-color:var(--brass-hi); }
+@media(prefers-reduced-motion:reduce) { .composer-shell-trigger.starting img { animation:none; } .composer-shell-warning,.composer-shell-fill { transition:none; } }

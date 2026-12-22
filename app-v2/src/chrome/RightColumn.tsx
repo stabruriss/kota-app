@@ -1213,6 +1213,7 @@ export function RightColumn({
   footerSlot,
   workingStartedAt,
   onDreamingStatusAgentsChange,
+  bbsOpenRequest = null,
   danceController,
   danceSeedTarget = null,
   hasComposerDraft,
@@ -1237,6 +1238,8 @@ export function RightColumn({
   footerSlot?: ReactNode;
   workingStartedAt?: ReadonlyMap<AgentId, string>;
   onDreamingStatusAgentsChange?: (agentIds: readonly AgentId[]) => void;
+  /** Opens the BBS at this thread, or at the list when it is unknown. */
+  bbsOpenRequest?: { threadId: string | null } | null;
   danceController?: DanceController;
   /** Composer's selected agent (null for a group send); seeds the sentinel when Dance turns on. */
   danceSeedTarget?: AgentId | null;
@@ -3557,6 +3560,28 @@ export function RightColumn({
     setBbsDetailThreadId(null);
     setBbsTopicVersionKey(null);
   }, []);
+
+  // A remount must not open the panel again for a request already served.
+  const servedBbsRequestRef = useRef(bbsOpenRequest);
+  // The snapshot that lacked the requested thread. The next one gets a second look.
+  const bbsMissRef = useRef<{ bbs: BbsSnapshot | null } | null>(null);
+  useEffect(() => {
+    if (!bbsOpenRequest) return;
+    const clicked = servedBbsRequestRef.current !== bbsOpenRequest;
+    if (clicked) {
+      servedBbsRequestRef.current = bbsOpenRequest;
+      closeBbsDetail();
+      setBbsDeleteTarget(null);
+      setBbsOpen(true);
+      void refreshBbs(true);
+    } else {
+      if (!bbsOpen || bbsView !== 'list') bbsMissRef.current = null; // The user moved on.
+      if (!bbsMissRef.current || bbsMissRef.current.bbs === bbs) return;
+    }
+    const thread = bbs?.threads.find((item) => item.threadId === bbsOpenRequest.threadId);
+    bbsMissRef.current = clicked && !thread ? { bbs } : null;
+    if (thread) openBbsDetail(thread);
+  }, [bbs, bbsOpen, bbsOpenRequest, bbsView, closeBbsDetail, openBbsDetail, refreshBbs]);
 
   const openBbsCompose = useCallback(() => {
     setBbsPublishMessage(null);

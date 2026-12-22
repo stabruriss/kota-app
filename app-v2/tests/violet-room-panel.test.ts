@@ -217,13 +217,15 @@ it('shows the actual turn provider badge only on known-provider end-turn bubbles
     expect(tooltip).toHaveTextContent('Codex');
     expect(badge).toHaveAttribute('aria-describedby', tooltip.id);
     expect(badge).toHaveAttribute('tabindex', '0');
-    for (const id of ['system', 'unknown', 'progress', 'user']) {
+    for (const id of ['system', 'unknown', 'progress']) {
       const other = view.container.querySelector(`[data-violet-message-id="${id}"]`);
       expect(other).not.toBeNull();
       expect(other?.querySelector('.provider-badge')).toBeNull();
       expect(other?.querySelector('.violet-msg-model')).toBeNull();
     }
-    expect(view.container.querySelectorAll('.provider-badge')).toHaveLength(1);
+    const user = view.container.querySelector('[data-violet-message-id="user"]') as HTMLElement;
+    expect(within(user).getByLabelText('Human').parentElement).toHaveClass('violet-msg-model');
+    expect(view.container.querySelectorAll('.provider-badge')).toHaveLength(2);
   } finally {
     view.unmount();
     readCache.mockRestore();
@@ -264,6 +266,8 @@ it('shows an inline provider icon with optional model and effort only on known-p
       roomMessage({ id: 'caption-system', role: 'assistant', shell: 'system', text: 'System notice.', model: 'ignored', effort: 'ignored' }),
       roomMessage({ id: 'caption-unknown', role: 'assistant', shell: 'future-cli', text: 'Unknown provider.', model: 'ignored', effort: 'ignored' }),
       roomMessage({ id: 'caption-user', role: 'user', shell: 'codex', text: 'A request.', model: 'ignored', effort: 'ignored' }),
+      roomMessage({ id: 'caption-telegram', role: 'assistant', shell: 'system', agentId: 'laughing-man', actorIntent: 'telegram', text: 'From my phone.' }),
+      roomMessage({ id: 'caption-puppeteer', role: 'user', agentId: 'user', shell: 'composer', messageOrigin: 'puppeteer', targetAgentIds: ['agent-a'], text: 'A scripted step.' }),
     ],
     sources: [], workEvents: [], agentBusReceipts: [],
     rawLogDir: `${projectRoot}/project-memory/raw_logs`,
@@ -290,12 +294,17 @@ it('shows an inline provider icon with optional model and effort only on known-p
       expect(within(iconOnly).getByLabelText('Antigravity CLI')).toHaveClass('provider-badge');
       expect(iconOnly.querySelector('.violet-msg-model-text')).toBeNull();
     }
-    for (const id of ['caption-progress', 'caption-system', 'caption-unknown', 'caption-user']) {
+    for (const id of ['caption-user', 'caption-telegram']) {
+      const human = view.container.querySelector(`[data-violet-message-id="${id}"] .violet-msg-model`) as HTMLElement;
+      expect(within(human).getByLabelText('Human')).toHaveClass('provider-badge');
+      expect(human.querySelector('.violet-msg-model-text')).toHaveTextContent(/^human-brain-1-0 • low$/);
+    }
+    for (const id of ['caption-progress', 'caption-system', 'caption-unknown', 'caption-puppeteer']) {
       const bubble = view.container.querySelector(`[data-violet-message-id="${id}"]`);
       expect(bubble).not.toBeNull();
       expect(bubble?.querySelector('.violet-msg-model')).toBeNull();
     }
-    expect(view.container.querySelectorAll('.violet-msg-model')).toHaveLength(4);
+    expect(view.container.querySelectorAll('.violet-msg-model')).toHaveLength(6);
   } finally {
     view.unmount();
     readCache.mockRestore();
@@ -746,13 +755,15 @@ function localComposerMessage(
 }
 
 
-it('uses the explicit shell handoff origin for a whisper without turning the original input into one', () => {
+it('marks Solo and shell handoff notes as whispers while keeping the original input separate', () => {
   const base = { sessionId: 'new', agentId: 'agent-a', shell: 'claude', kind: 'message', timestamp: '2026-09-20T12:00:00Z' };
   const native: VioletChatMessage[] = [
+    { ...base, id: 'solo-id', role: 'system', text: 'Solo note.', messageOrigin: 'solo_note' },
     { ...base, id: 'handoff-id', role: 'system', text: 'Read project memory.', messageOrigin: 'shell_handoff' },
     { ...base, id: 'original-id', role: 'user', text: 'Continue the task.' },
   ];
   const merged = mergeRoomMessages(native, []);
+  expect(merged.find((m) => m.id === 'solo-id')).toMatchObject({ ghostSasayaki: true, text: 'Solo note.' });
   expect(merged.find((m) => m.id === 'handoff-id')).toMatchObject({ ghostSasayaki: true, text: 'Read project memory.' });
   expect(merged.find((m) => m.id === 'original-id')?.ghostSasayaki).toBeUndefined();
 });

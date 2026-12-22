@@ -2486,7 +2486,7 @@ dependencies = [
 
 [[package]]
 name = "kota-v2"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "alacritty_terminal",
  "anyhow",

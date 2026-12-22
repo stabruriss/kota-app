@@ -34,12 +34,13 @@ use std::thread;
 use std::time::{Duration as StdDuration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter};
 
+mod hook_status;
 mod kota_local;
 mod overflow;
 pub(crate) mod ownership;
 pub(crate) use kota_local::kota_local_sink;
 mod room_search;
-pub use room_search::{search_room, VioletRoomAround, VioletRoomSearchRequest, VioletRoomSearchResult};
+pub use room_search::{read_actor_message, search_room, VioletRoomAround, VioletRoomSearchRequest, VioletRoomSearchResult};
 
 const ROOM_LIMIT_DEFAULT: usize = 200;
 const SOURCE_EVENT_LIMIT: usize = 120;
@@ -86,6 +87,7 @@ const EMBER_DREAM_EMPTY_MARKER: &str = "__KOTA_DREAM_NONE__";
 const TURN_ABORTED_ROOM_TEXT: &str = "interrupted the previous turn per human request";
 const CODEX_INTERNAL_PROGRESS_FORMAT_WARNING: &str =
     "Codex emitted an unrecognized internal progress format. Raw event retained in native logs.";
+const CODEX_ASYNC_MESSAGE_ORIGIN: &str = "codex_async";
 const CODEX_SANDBOX_DOWNGRADE_INTENT: &str = "sandbox-downgrade";
 const CODEX_SANDBOX_DOWNGRADE_TEXT: &str =
     "Codex session lost room access after a Codex update — refresh session to restore.";
@@ -310,6 +312,8 @@ pub struct VioletRoomState {
     pub sources: Vec<VioletSourceStatus>,
     #[serde(default)]
     pub work_events: Vec<AgentWorkEvent>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hook_models: Vec<hook_status::HookModel>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agent_bus_receipts: Vec<AgentBusReceipt>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -384,6 +388,8 @@ pub struct AgentWorkEvent {
     pub agent_id: String,
     pub state: String,
     pub timestamp: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hook_turn_open: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cli: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -486,6 +492,8 @@ struct NativeEvent {
     effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shell_handoff: Option<crate::shell_switch::ProjectedHandoff>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    solo_note: Option<crate::solo_note::Note>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     handoff_bus_id: Option<String>,
     session_id: String,
@@ -600,9 +608,8 @@ pub struct VioletWatchManager {
 }
 
 struct VioletProjectWatch {
-    _watcher: notify::RecommendedWatcher,
-    watched_paths: HashSet<PathBuf>,
-    opencode_monitor_specs: HashSet<OpencodeSqliteMonitorSpec>,
+    _watcher: Option<notify::RecommendedWatcher>,
+    plan: VioletWatchPlan,
     _opencode_monitors: Vec<OpencodeSqliteMonitor>,
 }
 
@@ -610,10 +617,11 @@ struct VioletProjectWatch {
 struct VioletWatchPlan {
     watched_paths: HashSet<PathBuf>,
     opencode_monitor_specs: HashSet<OpencodeSqliteMonitorSpec>,
+    hook_dir: Option<PathBuf>,
 }
 
 impl VioletWatchPlan {
-    fn is_empty(&self) -> bool {
+    fn native_empty(&self) -> bool {
         self.watched_paths.is_empty() && self.opencode_monitor_specs.is_empty()
     }
 }
@@ -773,6 +781,16 @@ pub fn sync_project(
     project_root: &Path,
     request: VioletRoomRequest,
 ) -> Result<VioletRoomState, String> {
+    let mut state = sync_native_project(project_root, request)?;
+    hook_status::apply(project_root, &mut state);
+    Ok(state)
+}
+
+// Background history exports must not consume the room's pending hook events.
+fn sync_native_project(
+    project_root: &Path,
+    request: VioletRoomRequest,
+) -> Result<VioletRoomState, String> {
     let sync_started = std::time::Instant::now();
     let raw_log_dir = project_root.join("project-memory").join("raw_logs");
     let chathistory_dir = chathistory_dir(project_root);
@@ -925,6 +943,7 @@ pub fn sync_project(
         resolved_target_id: None,
         sources,
         work_events,
+        hook_models: Vec::new(),
         agent_bus_receipts,
         local_pending_deliveries,
         raw_log_dir: path_string(&raw_log_dir),
@@ -952,6 +971,7 @@ pub fn read_cache(
         resolved_target_id,
         sources: Vec::new(),
         work_events: Vec::new(),
+        hook_models: Vec::new(),
         agent_bus_receipts: Vec::new(),
         local_pending_deliveries: kota_local::cached_pending_deliveries(project_root, request.agent_ids.as_deref()),
         raw_log_dir: path_string(&raw_log_dir),
@@ -1100,7 +1120,7 @@ pub fn export_ember_episodes(project_roots: &[PathBuf]) {
 }
 
 fn sync_room_history(project_root: &Path) {
-    let _ = sync_project(
+    let _ = sync_native_project(
         project_root,
         VioletRoomRequest {
             project_root: None,
@@ -1626,13 +1646,10 @@ impl VioletWatchManager {
             .projects
             .lock()
             .map_err(|_| "violet watch manager poisoned".to_string())?;
-        if projects.get(&key).map_or(false, |existing| {
-            existing.watched_paths == watch_plan.watched_paths
-                && existing.opencode_monitor_specs == watch_plan.opencode_monitor_specs
-        }) {
+        if projects.get(&key).is_some_and(|existing| existing.plan == watch_plan) {
             return Ok(());
         }
-        if watch_plan.is_empty() {
+        if watch_plan.native_empty() && watch_plan.hook_dir.is_none() {
             let previous = projects.remove(&key);
             drop(projects);
             drop(previous);
@@ -1643,7 +1660,7 @@ impl VioletWatchManager {
         let project_root_string = path_string(project_root);
         let watch_throttle = Arc::new(Mutex::new(VioletWatchThrottle::new()));
         let watch_throttle_for_callback = Arc::clone(&watch_throttle);
-        let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             let Ok(event) = res else {
                 return;
             };
@@ -1691,13 +1708,22 @@ impl VioletWatchManager {
                     trailing_delay,
                 );
             }
-        })
-        .map_err(|err| format!("create Violet watcher: {err}"))?;
-
-        for path in &watch_plan.watched_paths {
-            watcher
-                .watch(path, RecursiveMode::NonRecursive)
-                .map_err(|err| format!("watch {}: {err}", path.display()))?;
+        });
+        // A fresh Codex seat can have only the hook directory. Neither creating
+        // that watch nor adding it to a native watcher may fail a room sync.
+        let mut watcher = if watch_plan.native_empty() {
+            watcher.ok()
+        } else {
+            let mut watcher = watcher.map_err(|err| format!("create Violet watcher: {err}"))?;
+            for path in &watch_plan.watched_paths {
+                watcher
+                    .watch(path, RecursiveMode::NonRecursive)
+                    .map_err(|err| format!("watch {}: {err}", path.display()))?;
+            }
+            Some(watcher)
+        };
+        if let (Some(watcher), Some(dir)) = (&mut watcher, &watch_plan.hook_dir) {
+            let _ = watcher.watch(dir, RecursiveMode::NonRecursive);
         }
         let opencode_monitors = watch_plan
             .opencode_monitor_specs
@@ -1709,8 +1735,7 @@ impl VioletWatchManager {
             key,
             VioletProjectWatch {
                 _watcher: watcher,
-                watched_paths: watch_plan.watched_paths,
-                opencode_monitor_specs: watch_plan.opencode_monitor_specs,
+                plan: watch_plan,
                 _opencode_monitors: opencode_monitors,
             },
         );
@@ -1725,6 +1750,7 @@ fn collect_violet_watch_plan(
     agent_ids: Option<&[String]>,
 ) -> Result<VioletWatchPlan, String> {
     let mut plan = VioletWatchPlan::default();
+    let mut uses_hooks = false;
     let requested_agent_ids = agent_ids.map(|ids| ids.iter().cloned().collect::<HashSet<_>>());
     for agent in discover_project_agents(project_root)? {
         if requested_agent_ids
@@ -1736,6 +1762,7 @@ fn collect_violet_watch_plan(
         if !is_supported_violet_shell(&agent.shell) {
             continue;
         }
+        uses_hooks |= hook_status::supports(&agent.shell);
         let lookup = || -> Result<Option<NativeSource>, String> { Ok(if native_source_should_refresh_for_watch(&agent.shell) {
             locate_native_source_for_project(project_root, &agent)?
         } else {
@@ -1758,6 +1785,10 @@ fn collect_violet_watch_plan(
         if agent.shell == "claude" {
             collect_claude_hook_watch_paths(project_root, &mut plan.watched_paths);
         }
+    }
+    if uses_hooks && crate::harness_hooks::enabled() {
+        let dir = crate::harness_hooks::status_dir(&crate::project_memory_dir(project_root));
+        plan.hook_dir = dir.is_dir().then_some(dir);
     }
     Ok(plan)
 }
@@ -2873,7 +2904,7 @@ fn antigravity_conversation_id_for_cwd(
     Ok(None)
 }
 
-fn sanitize_path_segment(value: &str) -> String {
+pub(crate) fn sanitize_path_segment(value: &str) -> String {
     let sanitized = value
         .chars()
         .map(|ch| {
@@ -4459,10 +4490,27 @@ fn parse_claude_line(
     .then(|| normalize_claude_pasted_content(content))
     .flatten();
     let content = normalized.as_ref().unwrap_or(content);
-    let mut events = content_blocks_to_events(agent, source, &role, &timestamp, &event_id, content)
-        .into_iter()
-        .filter(|event| !is_harness_envelope_text(&event.text))
-        .collect::<Vec<_>>();
+    let mut events = content_blocks_to_events(agent, source, &role, &timestamp, &event_id, content);
+    // Claude's visible progress summaries use a separate field from ordinary text.
+    if role == "assistant" && json["thinkingDisplay"] == "updates" {
+        for (index, block) in content.as_array().into_iter().flatten().enumerate() {
+            if block["type"] != "thinking" {
+                continue;
+            }
+            if let Some(text) = json_string(block, &["thinking"]).filter(|s| !s.trim().is_empty()) {
+                events.push(event(
+                    agent,
+                    source,
+                    &role,
+                    "commentary",
+                    &timestamp,
+                    &format!("{event_id}:{index}"),
+                    text,
+                ));
+            }
+        }
+    }
+    events.retain(|event| !is_harness_envelope_text(&event.text));
     // Claude emits narration ("Let me check X…") on its own jsonl line just before the
     // `tool_use` line that pauses the turn; both share `stop_reason: "tool_use"`. Reclassify
     // that narration as commentary so it folds into the same collapsible room-only progress
@@ -4531,6 +4579,19 @@ fn parse_claude_line(
         ..MessageModel::default()
     };
     for event in &mut events {
+        // Claude can write an interrupt as a user message without firing Stop.
+        // Preserve the room row and don't treat a human quoting it as a stop.
+        if role == "user"
+            && event.kind == "message"
+            && matches!(
+                event.text.trim(),
+                "[Request interrupted by user]" | "[Request interrupted by user for tool use]"
+            )
+            && (json.get("interruptedMessageId").is_some()
+                || (json.get("origin").is_none() && json.get("promptSource").is_none()))
+        {
+            event.work_signal = Some("interrupted".into());
+        }
         caption.apply(event);
     }
     events
@@ -5105,6 +5166,30 @@ fn parse_codex_line(
         let event_type = json_string(payload, &["type"]).unwrap_or_default();
         if is_codex_image_generation_event_type(&event_type) {
             return Vec::new();
+        }
+        // Both async replies and questions (including options) have display text
+        // on the completed item. Their final_answer phase does not end the turn.
+        if event_type == "item_completed"
+            && payload["item"]["type"] == "AgentMessage"
+            && payload["item"]["delivery"] == "async"
+        {
+            let item = &payload["item"];
+            let text = item["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|block| block["type"] == "Text")
+                .filter_map(|block| block["text"].as_str())
+                .filter(|text| !text.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            if text.is_empty() {
+                return Vec::new();
+            }
+            let id = json_string(item, &["id"]).unwrap_or_else(|| index.to_string());
+            let mut reply = event(agent, source, "assistant", "message", &timestamp, &id, text);
+            reply.message_origin = Some(CODEX_ASYNC_MESSAGE_ORIGIN.into());
+            return vec![reply];
         }
         if let Some(signal) = codex_control_signal(&event_type) {
             return vec![control_event(
@@ -5872,6 +5957,7 @@ fn opencode_permission_event_from_log_line(
         model: None,
         effort: None,
         shell_handoff: None,
+        solo_note: None,
         handoff_bus_id: None,
         session_id: source.session_id.clone(),
         agent_id: agent.agent_id.clone(),
@@ -6540,21 +6626,27 @@ fn event(
     event_id: &str,
     text: String,
 ) -> NativeEvent {
+    let mut text = text;
+    let mut solo_note = None;
+    let mut shell_handoff = None;
     let mut handoff_bus_id = None;
-    let (shell_handoff, text) = if role == "user" {
-        // Providers can prepend attachment markers to a submitted text block.
-        // Recognize the handoff after those markers, but retain their exact
-        // bytes (and the original trailing whitespace) on the user message.
+    if role == "user" {
+        // Keep provider attachment markers and the original prompt bytes.
         let candidate = strip_leading_provider_attachment_prefix(&text);
-        match crate::shell_switch::split_inline(candidate, &agent.agent_id) {
-            Some((handoff, original)) => {
-                let original = format!("{}{original}", &text[..text.len() - candidate.len()]);
-                handoff_bus_id = agent_bus_envelope_event_id(&original);
-                (Some(handoff), original)
-            }
-            None => (None, text),
+        let mut body = candidate;
+        if let Some((note, rest)) = crate::solo_note::split_inline(body) {
+            solo_note = Some(note);
+            body = rest;
         }
-    } else { (None, text) };
+        if let Some((handoff, rest)) = crate::shell_switch::split_inline(body, &agent.agent_id) {
+            shell_handoff = Some(handoff);
+            body = rest;
+        }
+        if solo_note.is_some() || shell_handoff.is_some() {
+            text.replace_range(text.len() - candidate.len()..text.len() - body.len(), "");
+            handoff_bus_id = agent_bus_envelope_event_id(&text);
+        }
+    }
     let (text, pending_text) = overflow::prepare_text(text, role, kind);
     let work_signal = match role {
         "assistant" => Some("activity".to_string()),
@@ -6569,6 +6661,7 @@ fn event(
         model: None,
         effort: None,
         shell_handoff,
+        solo_note,
         handoff_bus_id,
         session_id: source.session_id.clone(),
         agent_id: agent.agent_id.clone(),
@@ -6588,25 +6681,40 @@ fn event(
     }
 }
 
+// The Solo wrapper has no id of its own. Use the original delivery identity
+// both in the parsed cache and when projecting its separate room row.
+fn solo_note_id(event: &NativeEvent) -> String {
+    let id = event.handoff_bus_id.as_deref().or(event.native_event_id.as_deref()).unwrap_or_default();
+    format!("kota-solo:{}:{id}", event.session_id)
+}
+
 fn expand_shell_handoffs(events: Vec<NativeEvent>) -> Vec<NativeEvent> {
     let mut out = Vec::with_capacity(events.len());
     for mut event in events {
-        if let Some(handoff) = event.shell_handoff.take() {
+        let solo = event.solo_note.take();
+        let handoff = event.shell_handoff.take();
+        let mut push_note = |origin: &str, id: String, text: String| {
             let mut whisper = event.clone();
-            whisper.text = handoff.text;
+            whisper.text = text;
             // This is a different body, not the long prompt it was split from.
             whisper.text_identity = None;
             whisper.pending_text = None;
             whisper.overflow_path = None;
-            whisper.native_event_id = Some(format!("kota-handoff:{}", handoff.id));
+            whisper.native_event_id = Some(id);
             whisper.role = "system".into();
             whisper.kind = "message".into();
-            whisper.message_origin = Some("shell_handoff".into());
+            whisper.message_origin = Some(origin.into());
             whisper.handoff_bus_id = None;
             whisper.work_signal = None;
             whisper.turn_id = None;
             whisper.stop_reason = None;
             out.push(whisper);
+        };
+        if let Some(note) = solo {
+            push_note("solo_note", solo_note_id(&event), note.text().into());
+        }
+        if let Some(handoff) = handoff {
+            push_note("shell_handoff", format!("kota-handoff:{}", handoff.id), handoff.text);
         }
         out.push(event);
     }
@@ -6630,6 +6738,7 @@ fn control_event(
         model: None,
         effort: None,
         shell_handoff: None,
+        solo_note: None,
         handoff_bus_id: None,
         session_id: source.session_id.clone(),
         agent_id: agent.agent_id.clone(),
@@ -6662,6 +6771,7 @@ fn native_work_event(event: &NativeEvent) -> Option<AgentWorkEvent> {
         agent_id: event.agent_id.clone(),
         state: state.into(),
         timestamp: event.timestamp.clone(),
+        hook_turn_open: false,
         cli: Some(event.shell.clone()),
         cwd: None,
         session_id: Some(event.session_id.clone()),
@@ -6935,14 +7045,18 @@ fn sort_chathistory_events(events: &mut Vec<ChathistoryEvent>) {
 }
 
 fn room_message_dedupe_key(message: &VioletChatMessage) -> String {
-    if message.actor_intent.as_deref() == Some(CODEX_SANDBOX_DOWNGRADE_INTENT) {
+    // Solo markers repeat one text; each belongs to its own message.
+    if matches!(message.actor_intent.as_deref(), Some(CODEX_SANDBOX_DOWNGRADE_INTENT
+        | crate::solo::HELD_INTENT | crate::solo::RELEASED_INTENT)) {
         return message.id.clone();
     }
     if message.temporal_gap.is_some() && message.agent_id == "user" {
         return format!("composer:{}", message.id);
     }
-    // Each saved mark change is its own row: an edit and a delete of one mark carry the same text.
-    if NoteChange::is_origin(message.message_origin.as_deref()) {
+    // Distinct mark changes and Solo transitions can carry identical text.
+    if NoteChange::is_origin(message.message_origin.as_deref())
+        || message.message_origin.as_deref() == Some("solo_note")
+    {
         return message.id.clone();
     }
     let normalized = message
@@ -6992,7 +7106,10 @@ fn native_event_dedupe_key(event: &NativeEvent) -> String {
             return id.clone();
         }
     }
-    if event.message_origin.as_deref() == Some("shell_handoff") {
+    if event.solo_note.is_some() {
+        return format!("{}: {}", event.agent_id, solo_note_id(event));
+    }
+    if matches!(event.message_origin.as_deref(), Some("shell_handoff" | "solo_note")) {
         return format!("{}: {}", event.agent_id, event.native_event_id.as_deref().unwrap_or_default());
     }
     if event.kind == "control" {
@@ -7745,6 +7862,7 @@ fn write_turn_credit_events_for_messages(
 fn message_counts_as_turn(message: &VioletChatMessage) -> bool {
     message.role == "assistant"
         && message.kind == "message"
+        && message.message_origin.as_deref() != Some(CODEX_ASYNC_MESSAGE_ORIGIN)
         && !message.text.trim().is_empty()
         && !is_bootstrap_noise_text(&message.text)
 }
@@ -9950,6 +10068,8 @@ fn event_to_message(event: NativeEvent) -> VioletChatMessage {
         id.clone()
     } else if event.message_origin.as_deref() == Some("shell_handoff") {
         stable_message_id("shell-handoff", &event.agent_id, "", event.native_event_id.as_deref().unwrap_or_default())
+    } else if event.message_origin.as_deref() == Some("solo_note") {
+        stable_message_id("solo-note", &event.agent_id, "", event.native_event_id.as_deref().unwrap_or_default())
     } else if let Some(identity) = event.text_identity.as_ref() {
         identity.message_id.clone()
     } else {
@@ -11398,6 +11518,7 @@ mod tests {
             model: None,
             effort: None,
             shell_handoff: None,
+            solo_note: None,
             handoff_bus_id: None,
             session_id: "s".into(),
             agent_id: "alice".into(),
@@ -11783,6 +11904,36 @@ mod tests {
     }
 
     #[test]
+    fn claude_interrupt_messages_stop_work_but_keep_the_user_row() {
+        let agent = ProjectAgent {
+            shell: "claude".into(),
+            ..agent()
+        };
+        let row = |text: &str| serde_json::json!({
+            "type": "user", "timestamp": "2026-05-14T10:00:06Z",
+            "message": { "content": [{ "type": "text", "text": text }] }
+        });
+        let marker = "[Request interrupted by user]";
+        let tool_marker = "[Request interrupted by user for tool use]";
+        let mut interrupted = row(marker);
+        interrupted["interruptedMessageId"] = "msg-1".into();
+        for (text, record) in [(marker, interrupted), (tool_marker, row(tool_marker))] {
+            let events = parse_claude_line(&agent, &source(), 0, record);
+            assert_eq!(events.len(), 1);
+            assert_eq!(native_work_event(&events[0]).unwrap().state, "interrupted");
+            let room = room_event_for(&events[0], Path::new("/tmp/kota")).unwrap();
+            assert_eq!(room.role, "user");
+            assert_eq!(room.kind, "message");
+            assert_eq!(room.text, text);
+        }
+        let mut typed = row(marker);
+        typed["origin"] = serde_json::json!({"kind": "human"});
+        typed["promptSource"] = "typed".into();
+        let quoted = parse_claude_line(&agent, &source(), 0, typed);
+        assert_eq!(quoted[0].work_signal.as_deref(), Some("started"));
+    }
+
+    #[test]
     fn claude_compact_boundary_collapses_and_clears_work() {
         let boundary = serde_json::json!({
             "timestamp": "2026-05-14T10:00:00Z",
@@ -12036,6 +12187,43 @@ mod tests {
         assert_eq!(room.len(), 1);
         assert_eq!(room[0].kind, "commentary");
         assert!(shared.is_empty());
+    }
+
+    #[test]
+    fn claude_visible_thinking_update_is_room_only_commentary() {
+        let mut agent = agent();
+        agent.shell = "claude".into();
+        let mut source = source();
+        source.kind = "claude-jsonl".into();
+        let outputs = |line| {
+            let events = parse_claude_line(&agent, &source, 0, line);
+            split_for_violet_outputs(events, Path::new("/tmp/kota"))
+        };
+        let text = "I found the missing column and am checking the totals.";
+        let mut line = serde_json::json!({
+            "type": "assistant",
+            "uuid": "u-update",
+            "thinkingDisplay": "updates",
+            "message": {
+                "role": "assistant",
+                "stop_reason": "tool_use",
+                "content": [{ "type": "thinking", "thinking": text }]
+            }
+        });
+        let (room, shared) = outputs(line.clone());
+        assert_eq!(room.len(), 1);
+        assert_eq!(room[0].kind, "commentary");
+        assert_eq!(room[0].text, text);
+        assert_eq!(room[0].work_signal.as_deref(), Some("activity"));
+        assert!(shared.is_empty());
+
+        let mut empty = line.clone();
+        empty["message"]["content"][0]["thinking"] = "".into();
+        line.as_object_mut().unwrap().remove("thinkingDisplay");
+        for hidden in [empty, line] {
+            let (room, shared) = outputs(hidden);
+            assert!(room.is_empty() && shared.is_empty());
+        }
     }
 
     #[test]
@@ -13404,6 +13592,45 @@ done"#;
         assert_eq!(room.len(), 1);
         assert_eq!(room[0].kind, "commentary");
         assert!(shared.is_empty());
+    }
+
+    #[test]
+    fn codex_async_replies_and_questions_are_messages_without_ending_the_turn() {
+        let mut line = serde_json::json!({
+            "timestamp": "2026-05-14T10:00:00Z", "type": "event_msg",
+            "payload": { "type": "item_started", "item": {
+                "type": "AgentMessage", "id": "call-a", "delivery": "async",
+                "phase": "final_answer", "content": [{"type": "Text", "text": "Both charts fit."}]
+            }}
+        });
+        let parse = |line: &JsonValue| parse_codex_line(&agent(), &source(), 0, line.clone());
+        assert!(parse(&line).is_empty());
+        line["payload"]["type"] = "item_completed".into();
+        let mut events = parse(&line);
+        let item = &mut line["payload"]["item"];
+        item["id"] = "call-b".into();
+        item["questions"] =
+            serde_json::json!([{"title": "Which chart?", "options": ["Line", "Bar"]}]);
+        item["content"][0]["text"] = "Which chart?\n- Line\n- Bar".into();
+        events.extend(parse(&line));
+
+        let (room, _) = split_for_violet_outputs(events, Path::new("/tmp/kota"));
+        assert_eq!(room.len(), 2);
+        assert_eq!(room[0].text, "Both charts fit.");
+        assert_eq!(room[1].text, "Which chart?\n- Line\n- Bar");
+        for reply in room {
+            assert_eq!(reply.role, "assistant");
+            assert_eq!(reply.kind, "message");
+            assert_eq!(reply.work_signal.as_deref(), Some("activity"));
+            let message = event_to_message(reply);
+            assert!(!message_counts_as_turn(&message));
+        }
+
+        line["payload"]["item"]["delivery"] = JsonValue::Null;
+        assert!(parse(&line).is_empty());
+        line["payload"]["item"]["delivery"] = "async".into();
+        line["payload"]["item"]["content"][0]["text"] = "  ".into();
+        assert!(parse(&line).is_empty());
     }
 
     #[test]
@@ -14813,6 +15040,7 @@ done"#;
             model: None,
             effort: None,
             shell_handoff: None,
+            solo_note: None,
             handoff_bus_id: None,
             session_id: "s".into(),
             agent_id: "alice".into(),
@@ -14932,6 +15160,130 @@ done"#;
         );
         assert_eq!(shared.len(), 1);
         assert_eq!(shared[0].text, room[0].text);
+    }
+
+    #[test]
+    fn hook_status_delivers_only_live_transitions_and_keeps_the_model_snapshot() {
+        use crate::harness_hooks::{begin, status_dir};
+        let root = temp_violet_dir("hook-status");
+        let memory = crate::project_memory_dir(&root);
+        let cwd = root.join(".agent-workspaces/alice");
+        fs::create_dir_all(&cwd).unwrap();
+        fs::write(cwd.join("agent.yaml"), "id: alice\nshell: claude\n").unwrap();
+        let sync = || sync_project(&root, serde_json::from_str("{}").unwrap()).unwrap();
+        let empty = sync();
+        begin(&memory, "alice", Some("claude"));
+        let dir = status_dir(&memory);
+        let file = dir.join("alice.jsonl");
+        assert_eq!(collect_violet_watch_plan(&root, None).unwrap().hook_dir, Some(dir));
+        let prompt = |at: DateTime<Utc>| serde_json::json!({
+            "v": 1, "at": at, "harness": "claude", "event": "prompt_accepted",
+            "session_id": "hook-only"
+        });
+        fs::write(&file, format!("invalid\n{}\n", prompt(Utc::now() - Duration::days(1)))).unwrap();
+        let ignored = sync();
+        assert!(ignored.hook_models.is_empty());
+        assert_eq!(
+            serde_json::to_vec(&ignored.work_events).unwrap(),
+            serde_json::to_vec(&empty.work_events).unwrap()
+        );
+
+        let session = serde_json::json!({
+            "v": 1, "at": Utc::now(), "harness": "claude", "event": "session_start",
+            "session_id": "hook-only", "model": "claude-fable-5"
+        });
+        fs::write(&file, format!("{session}\n{}\n", prompt(Utc::now()))).unwrap();
+        sync_room_history(&root);
+        let live = sync();
+        assert!(live.sources[0].session_id.is_none() && live.messages.is_empty());
+        assert_eq!(live.work_events.len(), 1);
+        let start = &live.work_events[0];
+        assert_eq!(start.state, "working");
+        assert!(start.session_id.is_none() && start.turn_id.is_none());
+        let again = sync();
+        assert!(again.work_events.is_empty());
+        let snapshot = serde_json::to_value(again).unwrap();
+        assert_eq!(snapshot["hookModels"][0]["model"], "claude-fable-5");
+        assert!(snapshot["hookModels"][0].get("effort").is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn hook_status_only_marks_activity_in_the_open_turn() {
+        use crate::harness_hooks::{begin, status_dir, tests::tell};
+        let root = temp_violet_dir("hook-open");
+        let memory = crate::project_memory_dir(&root);
+        let cwd = root.join(".agent-workspaces/alice");
+        fs::create_dir_all(&cwd).unwrap();
+        fs::write(cwd.join("agent.yaml"), "id: alice\nshell: claude\n").unwrap();
+        let mut room = sync_project(&root, serde_json::from_str("{}").unwrap()).unwrap();
+        begin(&memory, "alice", Some("claude"));
+        let start = Utc::now();
+        tell(&memory, "alice", "claude", start);
+        let native = |seconds| native_work_event(&control_event(
+            &ProjectAgent { shell: "claude".into(), ..agent() }, &source(),
+            &(start + Duration::seconds(seconds)).to_rfc3339(), "native", "activity", None, None,
+        )).unwrap();
+        room.work_events = vec![native(-1), native(1)];
+        hook_status::apply(&root, &mut room);
+        assert!(!room.work_events[0].hook_turn_open);
+        assert!(room.work_events[1].hook_turn_open && room.work_events[2].hook_turn_open);
+        room.work_events = vec![native(1)];
+        hook_status::apply(&root, &mut room);
+        assert!(room.work_events[0].hook_turn_open);
+
+        let stop = serde_json::json!({
+            "v": 1, "at": start + Duration::seconds(2), "harness": "claude", "event": "turn_end"
+        });
+        let file = status_dir(&memory).join("alice.jsonl");
+        fs::write(&file, format!("{}{stop}\n", fs::read_to_string(&file).unwrap())).unwrap();
+        room.work_events = vec![native(1)];
+        hook_status::apply(&root, &mut room);
+        assert_eq!(room.work_events.last().unwrap().state, "idle");
+        assert!(room.work_events.iter().all(|event| serde_json::to_value(event).unwrap().get("hookTurnOpen").is_none()));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn hook_status_end_does_not_let_old_work_restart_on_replay() {
+        let root = temp_violet_dir("hook-replay");
+        let memory = crate::project_memory_dir(&root);
+        fs::create_dir_all(&memory).unwrap();
+        crate::harness_hooks::begin(&memory, "alice", Some("codex"));
+        let end = Utc::now();
+        let native = |signal: &str, delta| native_work_event(&control_event(
+            &agent(), &source(), &(end + Duration::seconds(delta)).to_rfc3339(),
+            "native", signal, None, None,
+        )).unwrap();
+        let mut room = read_cache(&root, serde_json::from_str("{}").unwrap()).unwrap();
+        room.sources.push(VioletSourceStatus {
+            agent_id: "alice".into(), shell: "codex".into(), session_id: Some("rollout-test".into()),
+            source_kind: "codex-jsonl".into(), source_path: None, status: "synced".into(),
+            parsed: 1, written: 0, skipped_private: 0, error: None,
+        });
+        room.work_events.push(native("started", -1));
+        let file = crate::harness_hooks::status_dir(&memory).join("alice.jsonl");
+        let more = serde_json::json!({
+            "v": 1, "at": end, "harness": "codex", "event": "prompt_accepted", "session_id": "hook-only"
+        });
+        let stop = serde_json::json!({"v":1,"at":end,"harness":"codex","event":"turn_end"});
+        fs::write(&file, format!("{more}\n{stop}\n")).unwrap();
+        hook_status::apply(&root, &mut room);
+        assert_eq!(room.work_events[1].session_id, room.work_events[0].session_id);
+        assert_eq!(room.work_events.last().unwrap().state, "idle");
+        room.work_events = vec![native("failed", -2), native("started", -1)];
+        hook_status::apply(&root, &mut room);
+        assert_eq!(room.work_events.len(), 1);
+        assert_eq!(room.work_events[0].state, "failed");
+        room.work_events.push(native("started", 1));
+        hook_status::apply(&root, &mut room);
+        assert_eq!(room.work_events.last().unwrap().state, "working");
+        crate::harness_hooks::tests::SWITCH.set(false);
+        room.work_events = vec![native("started", -1)];
+        hook_status::apply(&root, &mut room);
+        crate::harness_hooks::tests::SWITCH.set(true);
+        assert_eq!(room.work_events[0].state, "working");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

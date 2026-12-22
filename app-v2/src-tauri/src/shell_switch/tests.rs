@@ -80,7 +80,7 @@ fn actual_save_and_reopen_keep_applied_shell_ghost_and_session_until_start() {
         auto_route: None, enable_auto_string: false,
         avatar_id: None,
         skills: Vec::new(),
-        ghost: "Incarnation Ghost.".into(),
+        ghost: "Incarnation Ghost.".into(), restore_shell: false,
     };
     let initial =
         load_project_agent_detail(&manager, Some(&path_string(&f.root)), "agent-fixture73")
@@ -124,7 +124,7 @@ fn a_legacy_default_local_agent_can_save_identity_ghost_and_skills_without_pi() 
         shell_revision: Some(crate::puppeteer_setup::revision(Some(&fs::read(f.cwd.join("SHELL.yaml")).unwrap()))),
         agent_id: "agent-fixture73".into(), project_root: Some(path_string(&f.root)),
         provider: Some("kota-local".into()), display_name: name.into(), name_fields: None,
-        model: "default".into(), effort: None, auto_route: None, enable_auto_string: false, avatar_id: None, skills, ghost: ghost.into(),
+        model: "default".into(), effort: None, auto_route: None, enable_auto_string: false, avatar_id: None, skills, ghost: ghost.into(), restore_shell: false,
     };
     // This uses the ordinary save entry point, with no Backend, helper or App.
     // Missing credentials/defaults cannot obstruct these non-SHELL edits.
@@ -150,7 +150,7 @@ fn changing_a_terminal_shell_to_local_requires_a_concrete_model_and_thinking_bef
         shell_revision: Some(crate::puppeteer_setup::revision(Some(&fs::read(f.cwd.join("SHELL.yaml")).unwrap()))),
         agent_id: "agent-fixture73".into(), project_root: Some(path_string(&f.root)), provider: Some("kota-local".into()),
         display_name: "Tester".into(), name_fields: None, model: model.into(), effort: effort.map(str::to_owned),
-        auto_route: None, enable_auto_string: false, avatar_id: None, skills: vec![], ghost: "Incarnation Ghost.".into(),
+        auto_route: None, enable_auto_string: false, avatar_id: None, skills: vec![], ghost: "Incarnation Ghost.".into(), restore_shell: false,
     };
     for (model, effort, expected) in [("default", None, "model_required"), ("fable/plain", None, "thinking_invalid"), ("fable/plain", Some("bogus"), "thinking_invalid")] {
         assert_eq!(save_project_agent_detail(&manager, request(model, effort)).err().unwrap(), expected);
@@ -455,7 +455,9 @@ fn pending_survives_resume_excluded_channels_and_only_matching_success_clears() 
     .unwrap();
     assert_eq!(injected.matches("\x1b[200~").count(), 1);
     assert!(injected.ends_with(&original[6..]));
-    assert_eq!(sent.as_ref(), Some(&pending));
+    let sent = sent.unwrap();
+    assert_eq!(sent.handoff.as_ref(), Some(&pending));
+    assert_eq!(sent.solo, None);
     // Simulate a failed submit: no clearing takes place.
     assert!(compose(
         &f.cwd,
@@ -472,12 +474,12 @@ fn pending_survives_resume_excluded_channels_and_only_matching_success_clears() 
     let mut yaml = f.yaml();
     yaml_set_value(&mut yaml, "handoff-pending", &newer).unwrap();
     write_yaml_mapping(&f.cwd.join("agent.yaml"), &yaml).unwrap();
-    submitted(&f.cwd, &pending).unwrap();
+    submitted(&f.cwd, &sent).unwrap();
     assert_eq!(
         yaml_value::<Handoff>(&f.yaml(), "handoff-pending"),
         Some(newer.clone())
     );
-    submitted(&f.cwd, &newer).unwrap();
+    submitted(&f.cwd, &PromptNotes { handoff: Some(newer), solo: None }).unwrap();
     assert_eq!(
         compose(
             &f.cwd,
@@ -489,6 +491,44 @@ fn pending_survives_resume_excluded_channels_and_only_matching_success_clears() 
         .0,
         original
     );
+}
+
+#[test]
+fn solo_note_survives_exclusions_and_reconciles_toggles_during_delivery() {
+    use crate::solo_note::Note;
+
+    let f = Fixture::new();
+    crate::solo::set(&f.cwd, true).unwrap();
+    let (_, old) = compose(&f.cwd, AgentCli::Codex, "first".into(), PromptSource::Composer).unwrap();
+    submitted(&f.cwd, &old.unwrap()).unwrap();
+    assert_eq!(solo_note::pending(&f.yaml()), None);
+
+    f.target("claude");
+    let mut launch = Launch::prepare(&mut f.request(false), None).unwrap().unwrap();
+    launch.commit(None).unwrap();
+    drop(launch);
+
+    let send = |source| compose(&f.cwd, AgentCli::Claude, "\x1b[200~hello\x1b[201~".into(), source).unwrap();
+    assert!(send(PromptSource::bus("dream")).1.is_none());
+    let (input, sent) = send(PromptSource::Composer);
+    let sent = sent.unwrap();
+    assert_eq!(input, format!("\x1b[200~{}{}hello\x1b[201~", Note::On.block(), sent.handoff.as_ref().unwrap().text));
+    assert_eq!(solo_note::pending(&f.yaml()), Some(Note::On));
+
+    // The switch cancels the pending note before its delivery is confirmed.
+    crate::solo::set(&f.cwd, false).unwrap();
+    assert_eq!(solo_note::pending(&f.yaml()), None);
+    submitted(&f.cwd, &sent).unwrap();
+    assert_eq!(solo_note::pending(&f.yaml()), Some(Note::Off));
+    let (input, sent) = send(PromptSource::Bus);
+    assert_eq!(input, format!("\x1b[200~{}hello\x1b[201~", Note::Off.block()));
+
+    crate::solo::set(&f.cwd, true).unwrap();
+    submitted(&f.cwd, &sent.unwrap()).unwrap();
+    assert_eq!(solo_note::pending(&f.yaml()), Some(Note::On));
+    let (_, sent) = send(PromptSource::Composer);
+    submitted(&f.cwd, &sent.unwrap()).unwrap();
+    assert!(send(PromptSource::Composer).1.is_none());
 }
 
 #[test]
@@ -608,15 +648,16 @@ fn switching_a_local_agent_with_an_auto_route_pair_to_another_provider_writes_th
         shell_revision: Some(crate::puppeteer_setup::revision(Some(&fs::read(f.cwd.join("SHELL.yaml")).unwrap()))),
         agent_id: "agent-fixture73".into(), project_root: Some(path_string(&f.root)), provider: Some(provider.into()),
         display_name: "Tester".into(), name_fields: None, model: "default".into(), effort: None,
-        auto_route: None, enable_auto_string: false, avatar_id: None, skills: Vec::new(), ghost: "Incarnation Ghost.".into(),
+        auto_route: None, enable_auto_string: false, avatar_id: None, skills: Vec::new(), ghost: "Incarnation Ghost.".into(), restore_shell: false,
     }).unwrap();
     for provider in ["codex", "claude"] {
         let detail = save(&carrying, provider);
         save(&plain, provider);
         assert_eq!(detail.auto_route, None);
         let shell = fs::read_to_string(carrying.cwd.join("SHELL.yaml")).unwrap();
-        assert_eq!(shell, fs::read_to_string(plain.cwd.join("SHELL.yaml")).unwrap(), "{provider}");
-        assert!(!shell.contains("auto-route"), "{provider}");
+        // Only what the agent left behind on Kota Local differs.
+        assert_eq!(crate::without_agent_choices(&shell), crate::without_agent_choices(&fs::read_to_string(plain.cwd.join("SHELL.yaml")).unwrap()), "{provider}");
+        assert_eq!(parse_shell_yaml(&shell).unwrap().auto_route, None, "{provider}");
         regenerate_project_adapters_in_root(&carrying.root).unwrap();
         regenerate_project_adapters_in_root(&plain.root).unwrap();
         for adapter in ["AGENTS.md", "CLAUDE.md"] {
@@ -642,7 +683,7 @@ fn offline_string_apply_clears_a_matching_manual_choice_only_when_requested() {
             shell_revision: Some(crate::puppeteer_setup::revision(Some(&fs::read(&path).unwrap()))),
             agent_id: "agent-fixture73".into(), project_root: Some(path_string(&f.root)), provider: Some("kota-local".into()),
             display_name: "Tester".into(), name_fields: None, model: "kota/auto".into(), effort: Some("off".into()),
-            auto_route: Some(group.clone()), enable_auto_string, avatar_id: None, skills: vec![], ghost: "Incarnation Ghost.".into(),
+            auto_route: Some(group.clone()), enable_auto_string, avatar_id: None, skills: vec![], ghost: "Incarnation Ghost.".into(), restore_shell: false,
         }).unwrap();
         let after = parse_shell_yaml(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(after.auto_route, shell.auto_route);
@@ -662,13 +703,74 @@ fn a_local_agent_keeps_its_auto_route_pair_when_a_concrete_model_is_saved() {
         shell_revision: Some(crate::puppeteer_setup::revision(Some(&fs::read(f.cwd.join("SHELL.yaml")).unwrap()))),
         agent_id: "agent-fixture73".into(), project_root: Some(path_string(&f.root)), provider: Some("kota-local".into()),
         display_name: "Tester".into(), name_fields: None, model: "fable/plain".into(), effort: Some("high".into()),
-        auto_route: None, enable_auto_string: false, avatar_id: None, skills: Vec::new(), ghost: "Incarnation Ghost.".into(),
+        auto_route: None, enable_auto_string: false, avatar_id: None, skills: Vec::new(), ghost: "Incarnation Ghost.".into(), restore_shell: false,
     }).unwrap();
     let pair = saved.auto_route.expect("the pair stays for the next switch back");
     assert_eq!(pair, group);
     let shell = parse_shell_yaml(&fs::read_to_string(f.cwd.join("SHELL.yaml")).unwrap()).unwrap();
     assert_eq!(shell.model.as_deref(), Some("fable/plain"));
     assert_eq!(shell.auto_route.unwrap().models[1].model, "ollama/qwen3:32b");
+}
+
+#[test]
+fn each_shell_an_agent_left_keeps_its_settings_and_only_a_quick_switch_brings_them_back() {
+    let f = Fixture::new();
+    let manager = IntegrationManager::default();
+    let read = || parse_shell_yaml(&fs::read_to_string(f.cwd.join("SHELL.yaml")).unwrap()).unwrap();
+    let save = |provider: &str, model: &str, effort: Option<&str>, restore_shell: bool| save_project_agent_detail(&manager, ProjectAgentSaveRequest {
+        shell_revision: Some(crate::puppeteer_setup::revision(Some(&fs::read(f.cwd.join("SHELL.yaml")).unwrap()))),
+        agent_id: "agent-fixture73".into(), project_root: Some(path_string(&f.root)), provider: Some(provider.into()),
+        display_name: "Tester".into(), name_fields: None, model: model.into(), effort: effort.map(str::to_owned), auto_route: None,
+        enable_auto_string: false, avatar_id: None, skills: vec![], ghost: "Incarnation Ghost.".into(), restore_shell,
+    });
+    let selected = |shell: &ShellYaml| (shell.provider.clone().unwrap(), shell.model.clone().unwrap(), shell.effort.clone());
+    let is = |provider: &str, model: &str, effort: Option<&str>| (provider.to_string(), model.to_string(), effort.map(str::to_owned));
+
+    // A file from before this entry existed; a shell left on its defaults adds none.
+    save("claude", "default", None, true).unwrap();
+    assert!(!fs::read_to_string(f.cwd.join("SHELL.yaml")).unwrap().contains("other-shells"));
+    assert_eq!(selected(&read()), is("claude", "default", None));
+    save("claude", "opus", Some("xhigh"), false).unwrap();
+    save("codex", "default", None, true).unwrap();
+    assert_eq!(selected(&read()), is("codex", "default", None));
+    assert_eq!(read().other_shells.keys().collect::<Vec<_>>(), ["claude"]);
+    save("claude", "default", None, true).unwrap();
+    assert_eq!(selected(&read()), is("claude", "opus", Some("xhigh")));
+    assert!(read().other_shells.is_empty());
+    // The detail page keeps what was picked on it.
+    save("codex", "default", None, false).unwrap();
+    save("claude", "sonnet", None, false).unwrap();
+    assert_eq!(selected(&read()), is("claude", "sonnet", None));
+
+    // Kota Local has no default: without an entry the agent picks a model, and nothing was written.
+    let before = fs::read(f.cwd.join("SHELL.yaml")).unwrap();
+    assert_eq!(save("kota-local", "default", None, true).err().unwrap(), "model_required");
+    assert_eq!(fs::read(f.cwd.join("SHELL.yaml")).unwrap(), before);
+    let group = crate::local_rpc::auto_route::fixture_group();
+    let local = ShellYaml { provider: Some("kota-local".into()), command: Some("kota-local".into()), model: Some("kota/auto".into()), effort: Some("off".into()),
+        auto_route: Some((&group).into()), auto_route_manual: crate::local_rpc::auto_route::ShellManual::of(&group, "model-2"), ..Default::default() };
+    fs::write(f.cwd.join("SHELL.yaml"), compile_shell_yaml_text(&local)).unwrap();
+    save("claude", "default", None, true).unwrap();
+    let away = fs::read_to_string(f.cwd.join("SHELL.yaml")).unwrap();
+    assert_eq!(read().auto_route, None);
+    save("kota-local", "default", None, true).unwrap();
+    assert_eq!((read().model, read().effort, read().auto_route, read().auto_route_manual),
+        (local.model.clone(), local.effort.clone(), local.auto_route.clone(), local.auto_route_manual.clone()));
+    assert!(read().other_shells.is_empty());
+    // With a model picked instead, the group still comes back; the manual choice does not.
+    fs::write(f.cwd.join("SHELL.yaml"), &away).unwrap();
+    save("kota-local", "fable/plain", Some("high"), false).unwrap();
+    assert_eq!(selected(&read()), is("kota-local", "fable/plain", Some("high")));
+    assert_eq!((read().auto_route, read().auto_route_manual), (local.auto_route.clone(), None));
+
+    let hero = parse_shell_yaml(&crate::without_agent_choices(&away)).unwrap();
+    assert_eq!(hero, ShellYaml { other_shells: Default::default(), ..parse_shell_yaml(&away).unwrap() });
+    // A remembered model whose provider is signed out cannot start.
+    let auth = crate::local_rpc::auth_fixture::Fixture::new(serde_json::json!({}));
+    let saved = crate::RememberedShell { model: Some("fable/plain".into()), effort: Some("off".into()), ..Default::default() };
+    assert_eq!(saved.check_local(&auth.backend).err().unwrap().code, "provider_not_signed_in");
+    auth.store(serde_json::json!({"fable":{"type":"api_key","key":"fake-literal"}}));
+    saved.check_local(&auth.backend).unwrap();
 }
 
 #[test]
@@ -684,7 +786,7 @@ fn local_profile_rejects_a_stale_raw_shell_before_identity_skills_or_ghost_write
         agent_id: "agent-fixture73".into(), project_root: Some(path_string(&f.root)), provider: Some("kota-local".into()),
         display_name: "Renamed".into(), name_fields: None, model: "default".into(), effort: None,
         auto_route: None, enable_auto_string: false, avatar_id: None, skills: vec!["new-skill".into()], ghost: "Changed ghost".into(),
-        shell_revision: Some(crate::puppeteer_setup::revision(Some(&before))),
+        shell_revision: Some(crate::puppeteer_setup::revision(Some(&before))), restore_shell: false,
     };
     assert_eq!(save_project_agent_detail(&manager, request).err().unwrap(), "local_config_changed");
     assert_eq!(fs::read(f.cwd.join("SHELL.yaml")).unwrap(), changed);

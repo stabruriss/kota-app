@@ -223,6 +223,7 @@ impl AgentTerminalPty {
         }
         // Enter once, as ever: a prompt takes its default. What follows tells.
         let baseline = self.output_epoch();
+        let entered_at = Utc::now();
         write(prompt_submit_sequence(self.inner.cli))?;
         let entered = Instant::now();
         let mut output = Output::at(baseline);
@@ -241,7 +242,11 @@ impl AgentTerminalPty {
                 repasted,
                 over: entered.elapsed() >= timing.watch,
             });
+            let ended = matches!(verdict, Verdict::NotTaken(NotTaken::Exited | NotTaken::Replaced));
             let (how, confirm) = match verdict {
+                Verdict::TakenBySession => ("session", SubmitConfirmation::NativeLog),
+                // Its harness says so itself.
+                _ if !ended && self.prompt_accepted_since(entered_at) => ("hook", SubmitConfirmation::Hook),
                 Verdict::Watch => {
                     thread::sleep(AGENT_PROMPT_NATIVE_CONFIRM_POLL);
                     continue;
@@ -262,7 +267,6 @@ impl AgentTerminalPty {
                     }
                     continue;
                 }
-                Verdict::TakenBySession => ("session", SubmitConfirmation::NativeLog),
                 Verdict::TakenWorking => ("working", SubmitConfirmation::Output),
                 Verdict::NotTaken(why) => return Err(why.into()),
             };

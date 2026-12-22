@@ -216,6 +216,8 @@ fn a_soul_envelope_is_peeled_after_the_handoff_and_before_the_gap() {
     assert_eq!(queue_text(&input, 384), ("正文".into(), false));
     input.content = json!(handoff(input.content.as_str().unwrap()));
     assert_eq!(queue_text(&input, 384), ("正文".into(), false));
+    input.content = json!(format!("{}{}", crate::solo_note::Note::On.block(), input.content.as_str().unwrap()));
+    assert_eq!(queue_text(&input, 384), ("正文".into(), false));
     let unclosed = "<KOTA_MARKS v=\"1\" revision=\"3\">\nnever closed";
     assert_eq!(queue_text(&render_input(None, unclosed, None), 384), (unclosed.into(), false));
 }

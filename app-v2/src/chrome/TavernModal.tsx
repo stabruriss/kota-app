@@ -58,6 +58,7 @@ import {
   deleteAccountRule,
   accountDreamsOpen,
   accountDreamsStatus,
+  harnessHooksStatus,
   hasTauriRuntime,
   importAccountSkillFromPicker,
   inspectWorkspaceProject,
@@ -77,6 +78,7 @@ import {
   saveAccountUserIdentity,
   saveTavernHeroProfiles,
   resetSystemPrompt,
+  saveHarnessHooks,
   saveTerminalEnhancement,
   storageMeasureStart,
   storageMeasureStatus,
@@ -162,6 +164,7 @@ interface TavernModalProps {
 
 export type TavernTab = 'heroes' | 'rules' | 'skills' | 'link' | 'archived';
 const SHOW_GOOGLE_DRIVE_CARD = false;
+const HARNESS_HOOKS_TITLE = 'Use Hook to read harness status for Codex, Claude Code and Antigravity CLI';
 const TAVERN_TABS: TavernTab[] = ['heroes', 'rules', 'skills', 'link', 'archived'];
 export type AgentCardKind = 'invited' | 'custom';
 type SystemHeroId = 'magi' | 'violet' | 'ember' | 'bbs' | 'laughing-man' | 'puppeteer' | 'bartender';
@@ -798,6 +801,7 @@ export function TavernModal({
   const [resetHeroesOpen, setResetHeroesOpen] = useState(false);
   const [resetHeroesBusy, setResetHeroesBusy] = useState(false);
   const [systemOpen, setSystemOpen] = useState(true);
+  const [harnessHooks, setHarnessHooks] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [skillImportDialog, setSkillImportDialog] = useState<{
@@ -1358,7 +1362,10 @@ export function TavernModal({
   useEffect(() => {
     if (!open || tab !== 'link') return;
     let cancelled = false;
-    void refreshTerminalEnhancement()
+    void Promise.all([
+      refreshTerminalEnhancement(),
+      harnessHooksStatus().then((status) => { if (!cancelled) setHarnessHooks(status.enabled); }),
+    ])
       .catch((err) => {
         if (!cancelled) setError(String(err));
       });
@@ -1463,6 +1470,10 @@ export function TavernModal({
   const changeTerminalEnhancement = async (enabled: boolean) => {
     const status = await saveTerminalEnhancement(enabled);
     onGhosttyTerminalEnhancementChange?.(status.ghosttyTerminalEnhancementEnabled);
+  };
+
+  const changeHarnessHooks = async (enabled: boolean) => {
+    setHarnessHooks((await saveHarnessHooks(enabled)).enabled);
   };
 
   const updateHero = (hero: AgentCardSpec, patch: Partial<HeroDraft>) => {
@@ -2194,6 +2205,35 @@ export function TavernModal({
                 onClick={() => run('terminal rendering', () => changeTerminalEnhancement(true))}
               >
                 Ghostty Enhanced
+              </button>
+            </div>
+          </section>
+
+          <section className="tavern-section full tavern-terminal-enhancement">
+            <div className="tavern-card-head">
+              <div>
+                <div className="tavern-section-title">{HARNESS_HOOKS_TITLE}</div>
+              </div>
+              <span className={`tavern-dot ${harnessHooks ? 'ok' : ''}`} />
+            </div>
+            <div className="terminal-enhancement-toggle" role="group" aria-label={HARNESS_HOOKS_TITLE}>
+              <button
+                type="button"
+                className={!harnessHooks ? 'active' : ''}
+                aria-pressed={!harnessHooks}
+                disabled={busy != null}
+                onClick={() => run('harness hooks', () => changeHarnessHooks(false))}
+              >
+                Off
+              </button>
+              <button
+                type="button"
+                className={harnessHooks ? 'active' : ''}
+                aria-pressed={harnessHooks}
+                disabled={busy != null}
+                onClick={() => run('harness hooks', () => changeHarnessHooks(true))}
+              >
+                On
               </button>
             </div>
           </section>

@@ -32,6 +32,26 @@ afterEach(() => {
   else Reflect.deleteProperty(navigator, 'clipboard');
 });
 
+describe('file links in a room row', () => {
+  it('name the agent that sent the row, and nobody for a human row', async () => {
+    const own = 'project-files/sketch.md';
+    const text = `See [Sketch](${own}).`;
+    for (const kind of ['message', 'commentary']) {
+      const { container, unmount } = render(bubble({ overflowPath: null, text, kind }));
+      container.querySelectorAll('details').forEach(details => { details.open = true; });
+      fireEvent.click(await screen.findByRole('link', { name: 'Sketch' }));
+      const request = { projectRoot, path: own, senderAgentId: 'agent-fixture' };
+      expect(pty.violetResolveFileRef).toHaveBeenLastCalledWith(request);
+      expect(pty.violetOpenFileRef).toHaveBeenLastCalledWith(request);
+      unmount();
+    }
+    // A human row carries the id of the agent it was sent to.
+    render(bubble({ overflowPath: null, text, role: 'user' }));
+    await screen.findByRole('link', { name: 'Sketch' });
+    expect(vi.mocked(pty.violetResolveFileRef).mock.lastCall![0].senderAgentId).toBeUndefined();
+  });
+});
+
 describe('long response file footer', () => {
   it.each([undefined, null])('does not invent a file entry from body length when path is %s', overflowPath => {
     render(bubble({ text: 'x'.repeat(20_000), overflowPath }));

@@ -18952,6 +18952,10 @@ body::before {
   letter-spacing: .3px;
 }
 
+.violet-msg.user .violet-msg-model {
+  justify-content: flex-end;
+}
+
 .violet-msg-model > .provider-badge {
   flex: none;
   padding: 0;
@@ -20003,3 +20007,106 @@ body::before {
   filter: drop-shadow(0 18px 28px rgba(0,0,0,0.55));
   will-change: transform;
 }
+
+/* ── Solo mode: green, the same value the working state uses ── */
+:root { --solo-rgb: 162,213,183; --solo: rgb(var(--solo-rgb)); }
+
+.stage-bottom-dock .ib-tool-btn.solo-tool[aria-pressed=true] {
+  color: var(--solo);
+  border-color: rgba(var(--solo-rgb),.62);
+  background: rgba(var(--solo-rgb),.13);
+  box-shadow: 0 0 12px rgba(var(--solo-rgb),.22), inset 0 1px rgba(255,255,255,.06);
+}
+.solo-tool[aria-pressed=true] .solo-head { fill: currentColor; }
+.solo-tool[aria-pressed=true] .solo-body { fill: currentColor; fill-opacity: .55; }
+
+/* Composer while its target is in Solo mode. */
+.stage-bottom-dock .input-bar.solo {
+  border-color: rgba(var(--solo-rgb),.5);
+  box-shadow: 0 0 0 1px rgba(var(--solo-rgb),.14), 0 0 26px rgba(var(--solo-rgb),.10), inset 0 44px 60px -44px rgba(var(--solo-rgb),.13);
+}
+.stage-bottom-dock .ib-target-pill.solo {
+  border-color: rgba(var(--solo-rgb),.55);
+  background: rgba(var(--solo-rgb),.09);
+}
+.stage-bottom-dock .ib-target-pill.solo .chip-name-base { color: var(--solo); }
+.solo-tag {
+  flex: none;
+  margin-left: 6px;
+  padding: 1px 4px 0;
+  border: 1px solid rgba(var(--solo-rgb),.5);
+  border-radius: 3px;
+  color: var(--solo);
+  font: 700 8px/1.35 var(--font-sans);
+  font-style: normal;
+  letter-spacing: 1px;
+  text-indent: 1px;
+}
+/* On the pill the tag sits on the top edge: taking width would push the switch out from under the pointer. */
+.ib-target-pill > .solo-tag {
+  position: absolute;
+  top: -1px;
+  right: 12px;
+  margin: 0;
+  background: #0a0c0c;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+/* Agent bar: a Solo agent's chip keeps its mark whoever the composer points at. */
+.chip.solo { border-color: rgba(var(--solo-rgb),.5); }
+.chip.target.solo {
+  background: linear-gradient(180deg, rgba(var(--solo-rgb),.20), rgba(var(--solo-rgb),.07) 54%, rgba(20,21,23,.78)), rgba(20,21,23,.82);
+  border-color: rgba(var(--solo-rgb),.85);
+  box-shadow: inset 0 1px rgba(255,255,255,.10), inset 0 0 0 1px rgba(var(--solo-rgb),.16), 0 0 0 1px rgba(var(--solo-rgb),.55), 0 0 22px rgba(var(--solo-rgb),.34), 0 9px 22px rgba(var(--solo-rgb),.12);
+}
+.chip.target.solo::after {
+  background: linear-gradient(90deg, transparent, rgba(var(--solo-rgb),.92), transparent);
+  box-shadow: 0 0 12px rgba(var(--solo-rgb),.7), 0 0 22px rgba(var(--solo-rgb),.3);
+}
+.chip.target.solo .chip-avatar { box-shadow: 0 0 0 1px rgba(var(--solo-rgb),.6), 0 0 10px rgba(var(--solo-rgb),.3); }
+.stage-bottom-dock .ribbon-wrap.solo-active {
+  background: linear-gradient(180deg, rgba(var(--solo-rgb),.15), rgba(var(--solo-rgb),.05)), linear-gradient(180deg, rgba(20,21,23,.75), rgba(10,11,12,.85));
+  border-bottom-color: rgba(var(--solo-rgb),.5);
+  box-shadow: inset 0 1px rgba(var(--solo-rgb),.2), 0 -4px 18px rgba(0,0,0,.35);
+}
+
+/* Room: a bus message held back because its target is in Solo mode. */
+.violet-msg.solo-held .violet-msg-text { opacity: .62; }
+.solo-row-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 7px;
+  color: var(--text-3);
+  font: 11px/1.5 var(--font-sans);
+}
+.solo-row-note i {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--solo);
+  box-shadow: 0 0 6px rgba(var(--solo-rgb),.6);
+}
+.solo-row-note.plain i { background: var(--text-4); box-shadow: none; }
+.solo-row-btn {
+  padding: 2px 10px;
+  border: 1px solid rgba(var(--solo-rgb),.5);
+  border-radius: 999px;
+  background: rgba(var(--solo-rgb),.10);
+  color: var(--solo);
+  font: 600 11px/1.6 var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.solo-row-btn:hover { background: rgba(var(--solo-rgb),.2); }
+.solo-row-btn:focus-visible { outline: 2px solid var(--solo); outline-offset: 2px; }
+.solo-row-btn:disabled { opacity: .5; cursor: default; }
+
+/* Room: a BBS mention held back because the agent is in Solo mode. */
+.solo-bbs-thread { margin: 0 0 9px; color: var(--text-2); }
+.solo-row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.solo-row-btn.quiet { border-color: var(--border-hi); background: none; color: var(--text-2); }
+.solo-row-btn.quiet:hover { color: var(--text); border-color: var(--border-strong); }

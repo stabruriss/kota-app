@@ -416,13 +416,13 @@ impl AgentRegistry {
         let cwd = Path::new(&local.request.project_root).join(".agent-workspaces").join(agent);
         let text = input.content.as_str().context("Local production input must be prepared text")?;
         let text = match &soul { Some((_, delivery)) => format!("{}\n{text}", delivery.choice.envelope), None => text.into() };
-        let (text, handoff) = crate::shell_switch::compose(&cwd, AgentCli::KotaLocal, text, source).map_err(|e| anyhow!(e))?;
+        let (text, notes) = crate::shell_switch::compose(&cwd, AgentCli::KotaLocal, text, source).map_err(|e| anyhow!(e))?;
         input.content = Value::String(text);
         if let Some((service, delivery)) = soul { service.hold(input.kota_id.clone(), delivery); }
         local.runtime.submit(input)?;
-        if let Some(handoff) = handoff {
-            if crate::shell_switch::submitted(&cwd, &handoff).is_err() {
-                crate::kota_debug_log("local-rpc: submitted handoff cleanup failed (payload omitted)");
+        if let Some(notes) = notes {
+            if crate::shell_switch::submitted(&cwd, &notes).is_err() {
+                crate::kota_debug_log("local-rpc: submitted prompt note cleanup failed (payload omitted)");
             }
         }
         Ok(())

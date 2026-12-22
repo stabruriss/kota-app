@@ -533,6 +533,35 @@ fn private_inputs_and_privacy_spans_stay_out_of_the_room() {
 }
 
 #[test]
+fn solo_off_on_a_bus_input_projects_once_across_live_and_durable_reads() {
+    let project = LocalProject::new("solo-bus");
+    let scope = project.scope(1);
+    let note = crate::solo_note::Note::Off;
+    let mut bus = fixture_entries().0.into_iter().find(|e| e["id"] == "e07").unwrap();
+    bus["parentId"] = JsonValue::Null;
+    bus["content"] = json!(format!("{}{}", note.block(), bus["content"].as_str().unwrap()));
+    let live = json!({
+        "type": "message_end",
+        "message": {
+            "role": "custom", "customType": "kota.bus",
+            "content": bus["content"], "details": bus["details"],
+        }
+    });
+    record_live_event(&scope, &live).unwrap();
+    assert_eq!(project.texts(), [note.text()]);
+    let outcome = ingest_entries(&scope, &full_read(&[bus], "e07")).unwrap();
+    assert_eq!(outcome.receipts, 1);
+    let receipts = project.synced().1;
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].event_id, BUS_MESSAGE);
+    assert_eq!(receipts[0].agent_id, AGENT);
+    let rows = project.messages();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].message_origin.as_deref(), Some("solo_note"));
+    assert_eq!(rows[0].role, "system");
+}
+
+#[test]
 fn bus_inputs_confirm_receipts_without_bubbles() {
     let project = LocalProject::new("bus");
     let (entries, leaf) = fixture_entries();

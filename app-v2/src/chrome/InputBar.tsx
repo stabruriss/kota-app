@@ -28,6 +28,8 @@ import {
 import { RoomQuoteMark } from '../lib/room-quote-mark';
 import type { DanceComposerDraft } from '../lib/dance-composer';
 
+const SOLO_MODE_HINT = 'Solo mode: when on, this agent will not send or receive messages from other agents.';
+
 // ──────────────────────────────────────────── Component ────
 export interface InputBarProps {
   value: string;
@@ -50,6 +52,9 @@ export interface InputBarProps {
   };
   privacyMode?: boolean;
   privacyControlsEnabled?: boolean;
+  /** The current target is in Solo mode. */
+  soloMode?: boolean;
+  onSoloToggle?: () => void;
   quoteProjectRoot?: string | null;
   /** Submit handler. Composer routing is explicit: selected target or
    *  confirmed broadcast recipients. The rich composer serializes file
@@ -505,7 +510,7 @@ function createAttachmentChip(attachment: ComposerAttachment): HTMLElement {
   return chip;
 }
 
-function agentAka(name: string): string {
+export function agentAka(name: string): string {
   const parts = splitProjectAgentName(name);
   const title = parts.title?.abbr ? `${parts.title.abbr} ` : '';
   return `${title}${parts.base || name}`.trim();
@@ -551,6 +556,8 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   broadcastPrivacyInfo,
   privacyMode = false,
   privacyControlsEnabled = false,
+  soloMode = false,
+  onSoloToggle,
   quoteProjectRoot,
   onSend,
   onPasteImage,
@@ -602,6 +609,9 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   const sendTitle = 'Send (⌘↵)';
   const sendLabel = '▶';
   const effectivePrivacyMode = privacyControlsEnabled && privacyMode;
+  // Solo belongs to one agent; a broadcast or a Dance has no single target.
+  const canSolo = !embedded && !broadcastMode && !danceMode && !!selectedTarget;
+  const solo = canSolo && soloMode;
   const composerPlaceholder = placeholder
     ?? (effectivePrivacyMode ? 'Write a private prompt...' : 'Write a prompt, paste text, or drop files here...');
   const broadcastPrivateNames = privacyControlsEnabled ? broadcastPrivacyInfo?.privateNames ?? [] : [];
@@ -1083,7 +1093,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       onDragOver={disabled ? undefined : handleDragOver}
       onDrop={disabled ? undefined : handleDrop}
     >
-      <div className="input-bar">
+      <div className={solo ? 'input-bar solo' : 'input-bar'}>
         {!embedded && (effectivePrivacyMode || broadcastMode) && (
           <div className="ib-mode-indicator" data-testid="ib-mode-indicator">
             {broadcastMode ? (
@@ -1222,6 +1232,20 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
             >
               <WhiteboardToolIcon />
             </button>
+            {!embedded && (
+              <button
+                type="button"
+                className="ib-tool-btn solo-tool"
+                title={SOLO_MODE_HINT}
+                aria-label={SOLO_MODE_HINT}
+                aria-pressed={solo}
+                onClick={onSoloToggle}
+                disabled={!onSoloToggle || !canSolo}
+                data-testid="ib-solo-tool"
+              >
+                <SoloToolIcon />
+              </button>
+            )}
             {!embedded && privacyControlsEnabled && (
               <button
                 type="button"
@@ -1247,6 +1271,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                 'chip',
                 'ib-target-pill',
                 effectivePrivacyMode ? 'private' : '',
+                solo ? 'solo' : '',
                 broadcastMode ? 'broadcast' : '',
                 targetPillInteractive ? 'interactive' : '',
               ].filter(Boolean).join(' ')}
@@ -1279,6 +1304,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
                     <span className="chip-name-base">{targetNameParts.base}</span>
                     {effectivePrivacyMode && <TargetLockMini />}
                   </span>
+                  {solo && <em className="solo-tag">SOLO</em>}
                 </>
               )}
             </div>
@@ -1319,6 +1345,15 @@ function WhiteboardToolIcon() {
     <svg viewBox="0 0 16 16" fill="none" aria-hidden>
       <rect x="3" y="3.8" width="8.2" height="8" rx="1.4" stroke="currentColor" strokeWidth="1.2" />
       <path d="m9.2 11.7 3.7-3.7.9.9-3.7 3.7-1.3.4.4-1.3Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+function SoloToolIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden>
+      <circle className="solo-head" cx="8" cy="5.6" r="2.3" stroke="currentColor" strokeWidth="1.2" />
+      <path className="solo-body" d="M3.6 12.9c.5-2.3 2.2-3.6 4.4-3.6s3.9 1.3 4.4 3.6" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
     </svg>
   );
 }

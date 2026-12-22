@@ -17,6 +17,7 @@ mod file_clipboard;
 mod github_accounts;
 mod github_sign_in;
 mod file_preview;
+mod harness_hooks;
 pub mod laughing_man;
 pub mod ember;
 mod integrations;
@@ -30,6 +31,8 @@ mod project_settings;
 mod tavern_invite;
 mod tavern_local;
 mod shell_switch;
+mod solo;
+mod solo_note;
 const CLI_SHIMS: &[(&str, fn() -> anyhow::Result<std::path::PathBuf>)] = &[
     ("kota-bbs", bbs::install_cli_shim),
     ("kota-agent-bus", agent_bus::install_cli_shim),
@@ -563,6 +566,37 @@ struct ShellYaml {
     skills: Vec<String>,
     #[serde(default)]
     args: Vec<String>,
+    /// By shell name: what each other shell was set to when this agent left it.
+    #[serde(default, rename = "other-shells")]
+    other_shells: BTreeMap<String, RememberedShell>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+struct RememberedShell {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    effort: Option<String>,
+    #[serde(default, rename = "auto-route", skip_serializing_if = "Option::is_none")]
+    auto_route: Option<local_rpc::auto_route::ShellGroup>,
+    #[serde(default, rename = "auto-route-manual", skip_serializing_if = "Option::is_none")]
+    auto_route_manual: Option<local_rpc::auto_route::ShellManual>,
+}
+impl RememberedShell {
+    /// Nothing for a terminal shell on its defaults: no entry restores the same.
+    fn leaving(shell: &ShellYaml, cli: pty::agent::AgentCli) -> Option<Self> {
+        let local = cli == pty::agent::AgentCli::KotaLocal;
+        if !local && shell.effort.is_none() && shell.model.as_deref().unwrap_or("default") == "default" { return None; }
+        Some(Self { model: shell.model.clone(), effort: shell.effort.clone(),
+            auto_route: shell.auto_route.clone().filter(|_| local), auto_route_manual: shell.auto_route_manual.clone().filter(|_| local) })
+    }
+    /// Kota Local only: whether this selection can still start. Reads Pi and auth, so never under the metadata lock.
+    fn check_local(&self, backend: &local_rpc::auth::Backend) -> local_rpc::error::LocalResult<()> {
+        let model = local_rpc::models::selected_model(self.model.as_deref())?;
+        let group = self.auto_route.as_ref().map(|group| group.group());
+        local_rpc::models::resolve_selection(backend, &model, local_rpc::models::saved_thinking(self.effort.as_deref()),
+            group.as_ref(), &local_rpc::query::Query::standard()).map(|_| ())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -630,6 +664,9 @@ struct ProjectAgentSaveRequest {
     ghost: String,
     #[serde(default)]
     shell_revision: Option<String>,
+    /// Quick switch: take the model and effort this agent last had on `provider` instead of the ones sent.
+    #[serde(default)]
+    restore_shell: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -727,6 +764,7 @@ struct ProjectAgentDetail {
     agent_yaml_path: String,
     notes: ProjectAgentNotes,
     status: String,
+    solo: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     archived_at: Option<String>,
     invite_eligibility: ProjectAgentInviteEligibility,
@@ -1920,6 +1958,12 @@ fn prepare_local_detail_selection(app: &AppHandle, mut request: ProjectAgentSave
         let _guard = lock.lock().unwrap();
         parse_shell_yaml(&fs::read_to_string(ctx.cwd.join("SHELL.yaml")).map_err(|e| e.to_string())?)?
     };
+    if request.restore_shell && request.provider.as_deref() == Some("kota-local") {
+        if let Some(saved) = shell.other_shells.get("kota-local") {
+            // One that cannot start any more counts as none: the agent picks a model again.
+            local_rpc::auth::Backend::for_app(app).and_then(|backend| saved.check_local(&backend)).map_err(|_| "model_required")?;
+        }
+    }
     let selection = local_detail_selection_request(&shell, &request)?;
     let Some(selection) = selection else { return Ok((request, ctx.project_root, None)); };
     let actual = app.state::<PtyManager>().agent_local_detail_control(&ctx.project_root, &request.agent_id, selection)
@@ -3608,8 +3652,8 @@ impl SourceSnapshot {
         profile.avatar_id = self.avatar_id.clone();
         profile.skills = self.skills.clone();
         profile.ghost = self.ghost.clone();
-        // The manual String choice is this agent's own state; a hero never takes it.
-        profile.shell = without_auto_route_manual(&fs::read_to_string(&self.shell_path)
+        // The manual String choice and the other shells' settings are this agent's own state; a hero never takes them.
+        profile.shell = without_agent_choices(&fs::read_to_string(&self.shell_path)
             .map_err(|err| format!("read {}: {err}", self.shell_path))?);
         Ok(())
     }
@@ -4002,8 +4046,9 @@ fn materialize_tavern_incarnation(
     };
     let cli = cli_from_shell(&shell, &request.profile)?;
     normalize_shell_for_cli(&mut shell, cli);
-    // A recruit starts without a manual String choice, whatever the template text holds.
+    // A recruit starts without a manual String choice or another shell's settings, whatever the template text holds.
     shell.auto_route_manual = None;
+    shell.other_shells.clear();
     sync_shell_launch_args(&mut shell, cli);
     // New recruit / template incarnation is born from the project's local
     // source HEAD, not workspace.base_ref (= origin/<default> for GitHub
@@ -6814,6 +6859,7 @@ fn load_project_agent_detail_in_context(
         agent_yaml_path: path_string(&agent_yaml_path),
         notes: project_agent_notes(&ctx.cwd),
         status,
+        solo: solo::on(&agent_yaml),
         archived_at,
         invite_eligibility,
         record: load_project_agent_credit_record(&ctx.project_root, agent_id),
@@ -6921,13 +6967,30 @@ fn save_project_agent_detail(
         .as_ref()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
+    let mut other_shells = previous_shell.other_shells.clone();
+    let mut returning = RememberedShell::default();
+    if cli != previous_cli {
+        let left = shell_name_for_cli(previous_cli);
+        other_shells.remove(left);
+        if let Some(entry) = RememberedShell::leaving(&previous_shell, previous_cli) { other_shells.insert(left.into(), entry); }
+        returning = other_shells.remove(shell_name_for_cli(cli)).unwrap_or_default();
+    }
+    let restoring = request.restore_shell && cli != previous_cli;
+    let (model, next_effort) = match &returning.model {
+        Some(model) if restoring => (model.as_str(), if cli == pty::agent::AgentCli::KotaLocal {
+            Some(local_rpc::models::saved_thinking(returning.effort.as_deref()).to_string())
+        } else { returning.effort.clone() }),
+        _ => (model, next_effort),
+    };
     // Identity/skills saves of legacy Local shells are allowed. Only a real
     // shell selection change needs shape validation, without Pi/auth IO while
     // holding the metadata lock on adapter_sync's single worker.
     // Kota Local only: Auto Route saves the requested pair, a concrete model keeps the saved one,
-    // and any other provider never carries it.
+    // and any other provider never carries it. Coming back brings the pair left behind, unless the save has its own.
+    let requested_route = request.auto_route.clone().or_else(|| returning.auto_route.as_ref().map(|group| group.group()));
     let next_auto_route = if cli != pty::agent::AgentCli::KotaLocal { None }
-        else if model == local_rpc::auto_route::MODEL_ARG { request.auto_route.as_ref().map(local_rpc::auto_route::ShellGroup::from) }
+        else if model == local_rpc::auto_route::MODEL_ARG { requested_route.as_ref().map(local_rpc::auto_route::ShellGroup::from) }
+        else if cli != previous_cli { returning.auto_route.clone() }
         else { previous_shell.auto_route.clone() };
     if cli == pty::agent::AgentCli::KotaLocal && (cli != previous_cli
         || normalize_model_for_cli(cli, model) != normalize_model_for_cli(cli, previous_shell.model.as_deref().unwrap_or("default"))
@@ -6935,7 +6998,7 @@ fn save_project_agent_detail(
         local_rpc::models::validate_saved_selection(model, next_effort.as_deref()).map_err(|e| e.to_string())?;
         if model == local_rpc::auto_route::MODEL_ARG {
             // Shape only: no Pi, auth or Jev IO under the metadata lock.
-            local_rpc::auto_route::gate(request.auto_route.as_ref()).map_err(|e| e.to_string())?;
+            local_rpc::auto_route::gate(requested_route.as_ref()).map_err(|e| e.to_string())?;
         }
     }
     let next_avatar_id = request
@@ -6970,7 +7033,9 @@ fn save_project_agent_detail(
         // are filled by the editor; explicit model/effort still remain editable.
         shell.args.clear();
         shell.command = Some(cli.bin().into());
+        shell.auto_route_manual = returning.auto_route_manual.filter(|_| restoring);
     }
+    shell.other_shells = other_shells;
     shell.provider = Some(shell_name_for_cli(cli).into());
     shell.model = Some(normalize_model_for_cli(cli, model).to_string());
     shell.effort = next_effort;
@@ -9291,15 +9356,20 @@ fn shell_auto_route_text(shell: &ShellYaml, provider: &str) -> String {
     lines.join("\n")
 }
 
-/// SHELL text without its top-level `auto-route-manual` entry; every other line stays as written.
-fn without_auto_route_manual(text: &str) -> String {
+/// SHELL text without its top-level `auto-route-manual` and `other-shells` entries; every other line stays as written.
+fn without_agent_choices(text: &str) -> String {
     let mut inside = false;
     text.split_inclusive('\n').filter(|line| {
-        if line.starts_with("auto-route-manual:") { inside = true; return false; }
+        if line.starts_with("auto-route-manual:") || line.starts_with("other-shells:") { inside = true; return false; }
         if inside && (line.starts_with(' ') || line.starts_with('\t')) { return false; }
         inside = false;
         true
     }).collect()
+}
+
+fn other_shells_text(shell: &ShellYaml) -> String {
+    if shell.other_shells.is_empty() { return String::new(); }
+    serde_yaml::to_string(&BTreeMap::from([("other-shells", &shell.other_shells)])).expect("plain YAML values").trim_end().to_string()
 }
 
 fn compile_shell_yaml_text(shell: &ShellYaml) -> String {
@@ -9345,6 +9415,7 @@ fn compile_shell_yaml_text(shell: &ShellYaml) -> String {
         skills,
         "args:".into(),
         args,
+        other_shells_text(shell),
     ]
     .into_iter()
     .filter(|line: &String| !line.is_empty())
@@ -11520,6 +11591,8 @@ struct ImageDataUrlRequest {
 struct VioletFileRefRequest {
     project_root: Option<String>,
     path: String,
+    /// The agent whose room row holds the reference.
+    sender_agent_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -11620,6 +11693,7 @@ fn resolve_violet_file_ref(
     };
 
     let mut candidates = Vec::new();
+    let mut in_sender_folder = None;
     if let Some(home_relative) = value.strip_prefix("~/") {
         if let Some(home) = dirs::home_dir() {
             candidates.push(home.join(home_relative));
@@ -11633,6 +11707,8 @@ fn resolve_violet_file_ref(
             candidates.push(root.join(&value));
             candidates.push(root.join("project-files").join(&value));
             candidates.push(root.join("project-memory").join(&value));
+            in_sender_folder = request.sender_agent_id.as_deref().filter(|id| shell_switch::safe_agent_id(id))
+                .map(|id| root.join(".agent-workspaces").join(id).join(&value));
         }
     }
 
@@ -11646,6 +11722,10 @@ fn resolve_violet_file_ref(
         if seen.insert(key) {
             found.push(canonical);
         }
+    }
+    // Agents write paths relative to their own folder. It counts only when the places above have nothing.
+    if found.is_empty() {
+        found.extend(in_sender_folder.and_then(|path| fs::canonicalize(path).ok()));
     }
 
     if found.len() != 1 {
@@ -14324,6 +14404,8 @@ pub fn run() {
             system_load::system_load_snapshot,
             terminal_enhancement_status,
             terminal_enhancement_save,
+            harness_hooks::harness_hooks_status,
+            harness_hooks::harness_hooks_save,
             supported_shells_status,
             provider_model_options_refresh,
             debug_screenshot,
@@ -14501,6 +14583,7 @@ pub fn run() {
             temporal_context_prepare_composer,
             agent_bus_send,
             agent_bus_retry_delivery,
+            solo::agent_bus_solo_release,
             ember_schedule_state,
             ember_schedule_save,
             ember_scheduler_tick,
@@ -14510,6 +14593,7 @@ pub fn run() {
             ember_dream_run_status,
             ember_export_episodes,
             project_agent_save_detail,
+            solo::project_agent_set_solo,
             project_agent_archive,
             project_agent_call_back,
             project_agent_dismiss,
@@ -15283,8 +15367,8 @@ zai          glm-5.2           1M       131.1K   yes       no
         let orphan = ShellYaml { auto_route: None, ..manual.clone() };
         assert!(!compile_shell_yaml_text(&orphan).contains("auto-route-manual"));
         // A hero takes the agent's SHELL text without the choice; every other line stays.
-        assert_eq!(without_auto_route_manual(&text), compile_shell_yaml_text(&plain));
-        assert_eq!(without_auto_route_manual("model: kota/auto\nauto-route-manual: {model: a/b, effort: off}\nskills: []\n"),
+        assert_eq!(without_agent_choices(&text), compile_shell_yaml_text(&plain));
+        assert_eq!(without_agent_choices("model: kota/auto\nauto-route-manual: {model: a/b, effort: off}\nskills: []\n"),
             "model: kota/auto\nskills: []\n");
     }
 
@@ -15316,7 +15400,7 @@ zai          glm-5.2           1M       131.1K   yes       no
         }
         // The exact pre-Auto-Route bytes for a terminal provider.
         let codex = ShellYaml { provider: Some("codex".into()), command: Some("codex".into()), model: Some("gpt-5.5".into()),
-            effort: Some("high".into()), auto_route: Some((&pair).into()), auto_route_manual: manual, skills: vec!["frontend-design".into()], args: vec![] };
+            effort: Some("high".into()), auto_route: Some((&pair).into()), auto_route_manual: manual, skills: vec!["frontend-design".into()], args: vec![], other_shells: BTreeMap::new() };
         assert_eq!(compile_shell_yaml_text(&codex), "# SHELL.yaml\nprovider: codex\ncommand: codex\ncwd: \"$KOTA_WORKTREE_ROOT\"\nmodel: gpt-5.5\neffort: high\nskills:\n  - \"frontend-design\"\nargs:\n  []\n");
     }
 
@@ -15331,6 +15415,7 @@ zai          glm-5.2           1M       131.1K   yes       no
             auto_route_manual: None,
             skills: strings(&["frontend-design"]),
             args: vec![],
+            other_shells: BTreeMap::new(),
         };
         let request = TavernIncarnateHeroRequest {
             agent_id: "agent-123".into(),

@@ -26,6 +26,9 @@ export interface WorkingHero {
   name: string;
   nameFields?: ProjectAgentNameFieldsPayload | null;
   record: string;
+  /** Saved configuration of a project-local incarnation. */
+  model?: string | null;
+  effort?: string | null;
   avatarId?: string | null;
   avatarClass?: string;
   available?: boolean;

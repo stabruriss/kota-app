@@ -47,6 +47,7 @@ export interface AgentRibbonProps {
   targetAgent: AgentId | null;
   danceActive?: boolean;
   privateAgents?: ReadonlySet<AgentId>;
+  soloAgents?: ReadonlySet<AgentId>;
   chatFilterActive?: boolean;
   chatFilterTargetAgents?: readonly AgentId[];
   showAgentToAgentMessages?: boolean;
@@ -89,6 +90,7 @@ export function AgentRibbon({
   targetAgent,
   danceActive = false,
   privateAgents,
+  soloAgents = EMPTY_AGENT_ID_SET,
   chatFilterActive,
   chatFilterTargetAgents = [],
   showAgentToAgentMessages = true,
@@ -123,6 +125,7 @@ export function AgentRibbon({
   const minSet = minimized ?? new Set<AgentId>();
   const privateSet = privateAgents ?? new Set<AgentId>();
   const chatFilterTargetSet = new Set(chatFilterTargetAgents);
+  const soloActive = !danceActive && !!targetAgent && soloAgents.has(targetAgent);
   const agentUnreadSet = unreadAgentIds;
   const showUnreadForAgent = (id: AgentId) => !!chatFilterActive && id !== targetAgent && agentUnreadSet.has(id);
   const heroById = new Map<AgentId, WorkingHero>();
@@ -311,7 +314,7 @@ export function AgentRibbon({
   });
 
   return (
-    <div className={`ribbon-wrap${danceActive ? ' dance-active' : ''}`} data-testid="agent-ribbon">
+    <div className={`ribbon-wrap${danceActive ? ' dance-active' : ''}${soloActive ? ' solo-active' : ''}`} data-testid="agent-ribbon">
       {danceActive && <span className="ribbon-dance-label">PUPPETEER DANCING</span>}
       <div className="ribbon">
         <RibbonRow
@@ -431,6 +434,7 @@ export function AgentRibbon({
                 chatFilterActive={!!chatFilterActive && chatFilterTargetSet.has(id)}
                 unread={showUnreadForAgent(id)}
                 privateMode={privateSet.has(id)}
+                solo={soloAgents.has(id)}
                 live={liveSet.has(id)}
                 working={workingSet.has(id)}
                 dreaming={dreamingSet.has(id)}
@@ -473,6 +477,7 @@ export function AgentRibbon({
                     working={workingSet.has(a.id)}
                     dreaming={dreamingSet.has(a.id)}
                     privateMode={privateSet.has(a.id)}
+                    solo={soloAgents.has(a.id)}
                     target={a.id === targetAgent}
                     chatFilterActive={!!chatFilterActive && chatFilterTargetSet.has(a.id)}
                     unread={showUnreadForAgent(a.id)}
@@ -764,6 +769,7 @@ function AgentChip({
   dreaming,
   minimized,
   privateMode,
+  solo,
   fileTreeHover,
   disabled,
   hostRef,
@@ -788,6 +794,7 @@ function AgentChip({
   dreaming?: boolean;
   minimized?: boolean;
   privateMode?: boolean;
+  solo?: boolean;
   cmdSlot?: number;
   fileTreeHover?: boolean;
   disabled?: boolean;
@@ -829,6 +836,7 @@ function AgentChip({
           minimized ? 'minimized' : '',
           unread ? 'unread' : '',
           privateMode ? 'private' : '',
+          solo ? 'solo' : '',
           fileTreeHover ? 'file-tree-hover' : '',
           disabled ? 'hydrating' : '',
           unsupported ? 'unsupported' : '',
@@ -850,7 +858,7 @@ function AgentChip({
         aria-pressed={!!target}
         aria-label={unsupported
           ? `${displayName} (Unsupported provider: ${unsupportedProvider})`
-          : `${displayName}${target ? ' (target)' : ''}${chatFilterActive ? ' (chat filter)' : ''}${unread ? ' (unread)' : ''}${privateMode ? ' (private)' : ''}${dreaming ? ' (dreaming)' : ''}${live ? (minimized ? ' (minimized)' : ' (live)') : ' (offline)'}`}
+          : `${displayName}${target ? ' (target)' : ''}${chatFilterActive ? ' (chat filter)' : ''}${unread ? ' (unread)' : ''}${privateMode ? ' (private)' : ''}${solo ? ' (solo)' : ''}${dreaming ? ' (dreaming)' : ''}${live ? (minimized ? ' (minimized)' : ' (live)') : ' (offline)'}`}
         title={unsupported ? `Unsupported provider: ${unsupportedProvider}` : undefined}
         data-testid={`chip-${id}`}
         data-live={live ? 'true' : 'false'}
@@ -873,6 +881,7 @@ function AgentChip({
           )}
           <span className="chip-name-base">{nameParts.base}</span>
           {captain && <span className="chip-star" aria-label="captain">★</span>}
+          {solo && <em className="solo-tag">SOLO</em>}
           {privateMode && <LockMini />}
         </span>
         {unsupported && <span className="chip-unsupported">Unsupported</span>}

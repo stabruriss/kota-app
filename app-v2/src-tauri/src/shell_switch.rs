@@ -401,6 +401,7 @@ impl Launch {
             clear_session_fields(&mut yaml);
             yaml_set_string(&mut yaml, "session-reset-at", &self.timestamp);
             yaml_remove(&mut yaml, "handoff-pending");
+            solo_note::reset_for_fresh_session(&mut yaml);
             if let Some(session) = session_id {
                 yaml_set_string(&mut yaml, "session-id", session);
             }
@@ -466,7 +467,7 @@ impl Drop for Launch {
     }
 }
 
-fn safe_agent_id(id: &str) -> bool {
+pub(crate) fn safe_agent_id(id: &str) -> bool {
     !id.is_empty()
         && id
             .bytes()
@@ -504,12 +505,18 @@ impl PromptSource {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PromptNotes {
+    handoff: Option<Handoff>,
+    solo: Option<solo_note::Note>,
+}
+
 pub(crate) fn compose(
     cwd: &Path,
     cli: AgentCli,
     input: String,
     source: PromptSource,
-) -> Result<(String, Option<Handoff>), String> {
+) -> Result<(String, Option<PromptNotes>), String> {
     if matches!(source, PromptSource::Excluded) || !cwd.join("agent.yaml").is_file() {
         return Ok((input, None));
     }
@@ -522,25 +529,35 @@ pub(crate) fn compose(
     if effective_provider(&yaml)?.is_some_and(|active| active != cli) {
         return Err("agent shell was replaced".into());
     }
-    let Some(handoff) = yaml_value::<Handoff>(&yaml, "handoff-pending") else {
+    let handoff = yaml_value::<Handoff>(&yaml, "handoff-pending");
+    let solo = solo_note::pending(&yaml);
+    if handoff.is_none() && solo.is_none() {
         return Ok((input, None));
-    };
-    // Same-provider resume advances the process generation but retains pending.
+    }
+    // Keep both notes inside the same paste, with Solo outermost.
+    let mut prefix = solo.map(solo_note::Note::block).unwrap_or_default();
+    if let Some(note) = &handoff {
+        prefix.push_str(&note.text);
+    }
     let (start, end) = ("\u{1b}[200~", "\u{1b}[201~");
     let combined = match input.strip_prefix(start).and_then(|s| s.strip_suffix(end)) {
-        Some(body) => format!("{start}{}{body}{end}", handoff.text),
-        None => format!("{}{input}", handoff.text),
+        Some(body) => format!("{start}{prefix}{body}{end}"),
+        None => format!("{prefix}{input}"),
     };
-    Ok((combined, Some(handoff)))
+    Ok((combined, Some(PromptNotes { handoff, solo })))
 }
 
-pub(crate) fn submitted(cwd: &Path, sent: &Handoff) -> Result<(), String> {
+pub(crate) fn submitted(cwd: &Path, sent: &PromptNotes) -> Result<(), String> {
     let lock = metadata_lock(cwd);
     let _state = lock.lock().unwrap();
     let path = cwd.join("agent.yaml");
     let mut yaml = read_yaml_mapping(&path)?;
-    if yaml_value::<Handoff>(&yaml, "handoff-pending").as_ref() == Some(sent) {
+    let clear_handoff = sent.handoff.is_some() && yaml_value::<Handoff>(&yaml, "handoff-pending") == sent.handoff;
+    if clear_handoff {
         yaml_remove(&mut yaml, "handoff-pending");
+    }
+    let cleared_solo = sent.solo.is_some_and(|note| note.clear_if_current(&mut yaml));
+    if clear_handoff || cleared_solo {
         write_yaml_mapping(&path, &yaml)?;
     }
     Ok(())
