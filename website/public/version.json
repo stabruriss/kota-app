@@ -2,19 +2,19 @@
   "schema_version": 1,
   "product": "kota",
   "channel": "stable",
-  "version": "0.1.29",
-  "pub_date": "2026-12-14T18:27:29Z",
+  "version": "0.1.30",
+  "pub_date": "2026-12-22T22:12:58Z",
   "minimum_os_version": "13.0",
-  "release_url": "https://github.com/stabruriss/kota-app/releases/tag/v0.1.29",
-  "release_notes_url": "https://github.com/stabruriss/kota-app/releases/tag/v0.1.29",
+  "release_url": "https://github.com/stabruriss/kota-app/releases/tag/v0.1.30",
+  "release_notes_url": "https://github.com/stabruriss/kota-app/releases/tag/v0.1.30",
   "artifacts": [
     {
       "platform": "macos",
       "arch": "arm64",
-      "filename": "Kota-0.1.29-arm64.dmg",
-      "download_url": "https://github.com/stabruriss/kota-app/releases/download/v0.1.29/Kota-0.1.29-arm64.dmg",
-      "sha256": "80971a93e6ea3d6d55cd70b52821be7c8c11f25ac12a7a78ef3e2ffadcaa56cb",
-      "size_bytes": 78837200
+      "filename": "Kota-0.1.30-arm64.dmg",
+      "download_url": "https://github.com/stabruriss/kota-app/releases/download/v0.1.30/Kota-0.1.30-arm64.dmg",
+      "sha256": "8840a293bbd045b95c6cc5667f507ad5a961e587ab30eb3b6c3b4d1e0e19e00a",
+      "size_bytes": 78977577
     }
   ]
 }
